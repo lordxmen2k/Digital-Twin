@@ -1,30 +1,98 @@
-# Digital Twin — Project Plan
+# Digital Twin
 
-**Status:** In progress
-**Last updated:** 2026-09-04
+**Status:** v1.0.0 MVP shipped (2026-09-05)
+**License:** Apache 2.0
 
 A voice-first AI companion that lives in Telegram. The twin learns the user's personality through a one-time questionnaire and gets MORE like them the more they talk. All AI runs locally on a single RTX 4070 Super (12GB VRAM); only TTS hits the MiniMax API.
 
 ---
 
-## What we're building (v1)
+## Quick start (5 minutes)
 
-- **Web onboarding** (5-8 min, Next.js): 5-step wizard — name your twin, do the personality questionnaire, pick a voice, connect Telegram
-- **Telegram bot** (daily-use interface): voice I/O, /commands, voice switching, memory
-- **Persona engine** (local Qwen 2.5 7B): generates the twin's "brain" from questionnaire answers
-- **Learning loop** (local bge-large embeddings): every conversation updates the twin's understanding of the user
-- **Voice output** (MiniMax TTS, with F0 brute-force matching for consistency)
-- **Voice input** (local faster-whisper on CPU)
-- **Web search** (local SearXNG when needed for "what's the weather" type queries)
+### One-time setup
+```bash
+git clone <your-repo> digital-twin
+cd digital-twin
+bash scripts/setup_dev.sh
+```
 
-## What we are NOT building (v1)
+This will:
+1. Start Postgres + Redis containers
+2. Create the Python 3.13 venv and install backend deps
+3. Copy `.env.example` → `.env`
+4. Run Alembic migrations
 
-- Multi-voice profile switching (just permanent voice switching for now)
-- Twin-initiated voice messages (Plus tier feature)
-- Family/multi-user accounts
-- Image avatar for the twin
-- Stripe subscription / paid tiers
-- Mobile app
+### Edit `.env`
+```bash
+nano backend/.env
+```
+
+Required:
+- `TELEGRAM_BOT_TOKEN` — get one from [@BotFather](https://t.me/BotFather) (free, 5 min)
+- `MINIMAX_API_KEY` — get one from [platform.minimax.io](https://platform.minimax.io) (free tier covers solo use)
+- `JWT_SECRET` — generate with `python -c "import secrets; print(secrets.token_urlsafe(64))"`
+
+### One-time installs
+```bash
+bash scripts/setup_ollama.sh       # Pulls Qwen 2.5 7B + bge-large (~6GB)
+bash scripts/setup_searxng.sh      # Starts SearXNG container
+```
+
+### Run
+```bash
+bash scripts/start_dev.sh
+```
+
+Open:
+- **Frontend:** http://localhost:3000
+- **Backend API docs:** http://localhost:8000/docs
+- **Service health:** http://localhost:8000/api/services/status
+
+### First-time use
+1. Go to http://localhost:3000/onboarding
+2. Answer the 5-round questionnaire (~5 min)
+3. Pick a voice
+4. Optionally link Telegram
+5. Create your account (email + password)
+6. You're in. Talk to your twin on Telegram or on the web.
+
+### Common dev tasks
+```bash
+make help        # Show all available make targets
+make test        # Run all tests
+make status      # Check service health
+make reset       # Wipe all user data, keep schema
+```
+
+---
+
+## What's in v1.0.0
+
+### Features
+- **Authentication**: Email + password with JWT in HttpOnly cookies (1-day access, 30-day refresh)
+- **Onboarding-first flow**: 5-round questionnaire → voice picker → optional Telegram → "Save your twin" → dashboard
+- **5 settings pages**: profile, persona (with editable pills), voice, memories, conversations
+- **Telegram bot**: Voice and text messages in, voice replies out
+- **3 trust pages**: /help (setup guide), /privacy (data policy), /status (live health)
+- **Data export**: Download all your data as JSON
+- **Account deletion**: Hard delete with cascade, double-confirm in UI
+- **Apache 2.0 licensed**, open source
+
+### Reliability
+- **Alembic migrations**: Schema is version-tracked. `make migrate-up`
+- **Friendly errors**: "Failed to Fetch" → "Couldn't reach the server. Is it running on 8000?"
+- **Mobile responsive**: Works on phone at 375px
+- **End-to-end smoke tests**: 10 tests in `tests/test_smoke.py` covering the full happy path
+- **No crashes from missing imports** in any documented happy path
+
+### Architecture
+- **Backend**: FastAPI + SQLAlchemy 2.0 (async) + pgvector + Redis
+- **Frontend**: Next.js 14 (App Router) + React 18 + TypeScript
+- **LLM**: Ollama with Qwen 2.5 7B (chat) + bge-large (embeddings)
+- **STT**: faster-whisper large-v3 on CPU
+- **TTS**: MiniMax T2A v2 (only external service, used for outgoing audio)
+- **Bot**: python-telegram-bot
+- **Search**: SearXNG (optional)
 
 ---
 
@@ -32,126 +100,137 @@ A voice-first AI companion that lives in Telegram. The twin learns the user's pe
 
 ```
 twin_project/
-├── backend/                  # FastAPI + Telegram bot
+├── backend/                          # FastAPI + Telegram bot
 │   ├── app/
-│   │   ├── api/              # REST endpoints (for web onboarding)
-│   │   ├── bot/              # Telegram bot (python-telegram-bot)
-│   │   ├── core/             # Config, logging, settings
-│   │   ├── db/               # SQLAlchemy models, migrations
-│   │   ├── services/         # Business logic
-│   │   │   ├── persona.py    # Persona generation + learning loop
-│   │   │   ├── memory.py     # Vector store (pgvector)
-│   │   │   ├── voice_out.py  # MiniMax TTS integration
-│   │   │   ├── voice_in.py   # faster-whisper ASR
-│   │   │   ├── llm.py        # Ollama client (Qwen 7B)
-│   │   │   ├── search.py     # SearXNG client
-│   │   │   └── twin.py       # Main twin conversation orchestrator
-│   │   └── main.py           # FastAPI entry
-│   ├── alembic/              # DB migrations
+│   │   ├── api/                      # REST endpoints
+│   │   │   ├── auth.py               # Signup, login, logout, me
+│   │   │   ├── me.py                 # Export, delete account
+│   │   │   ├── onboarding.py         # Wizard endpoints
+│   │   │   ├── settings.py           # Profile, persona, voice
+│   │   │   ├── memories.py           # Memory CRUD
+│   │   │   ├── conversations.py      # Conversation history
+│   │   │   └── telegram_webhook.py   # Webhook receiver
+│   │   ├── bot/                      # Telegram bot handlers
+│   │   ├── core/                     # Config, auth deps
+│   │   ├── db/                       # Models, session, migrations CLI
+│   │   ├── services/                 # Business logic
+│   │   │   ├── persona.py            # Persona generation
+│   │   │   ├── memory.py             # pgvector memory
+│   │   │   ├── voice_out.py          # MiniMax TTS
+│   │   │   ├── voice_in.py           # faster-whisper
+│   │   │   ├── llm.py                # Ollama client
+│   │   │   ├── search.py             # SearXNG client
+│   │   │   ├── twin.py               # Main orchestrator
+│   │   │   └── auth.py               # JWT, password hashing
+│   │   ├── cli.py                    # Admin CLI (set-password, list-users)
+│   │   └── main.py                   # FastAPI entry
+│   ├── migrations/                   # Alembic
+│   │   └── versions/                 # Migration files
+│   ├── tests/                        # pytest (smoke + unit)
+│   ├── alembic.ini
 │   ├── pyproject.toml
 │   ├── requirements.txt
-│   └── README.md
-├── frontend/                 # Next.js web onboarding
-│   ├── app/                  # App router pages
-│   ├── components/           # React components
-│   ├── public/               # Static assets
-│   ├── package.json
-│   └── README.md
-├── scripts/                  # One-shot setup scripts
-│   ├── setup_ollama.sh       # Pull Qwen 7B + bge-large
-│   ├── setup_searxng.sh      # Start SearXNG container
-│   ├── start_dev.sh          # Start everything for dev
-│   └── deploy.sh             # Production deploy
-├── tests/                    # Pytest tests
+│   ├── MIGRATIONS.md                 # Alembic runbook
+│   └── .env.example
+├── frontend/                         # Next.js
+│   ├── app/                          # App router pages
+│   │   ├── onboarding/               # Wizard
+│   │   ├── settings/                 # 5 settings pages
+│   │   ├── login/ signup/            # Auth pages
+│   │   ├── help/ privacy/ status/   # Trust pages
+│   │   ├── api-client.ts             # Friendly API client
+│   │   ├── auth-context.tsx          # Auth provider
+│   │   └── version.ts                # APP_VERSION constant
+│   ├── components/                   # Nav, HomeCta
+│   └── package.json
+├── scripts/                          # Shell scripts
+│   ├── setup_dev.sh                  # One-time install
+│   ├── start_dev.sh                  # Run dev stack
+│   ├── setup_ollama.sh               # Pull Ollama models
+│   ├── setup_searxng.sh              # Start SearXNG
+│   └── build_zip.sh                  # Build versioned zip
 ├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── DEPLOYMENT.md
-│   ├── USER_GUIDE.md
-│   └── DEVELOPMENT.md
-├── MINIMAX_AUDIT.md          # Capability audit
-└── README.md
+│   ├── MVP_SPEC.md                   # MVP spec (17 phases)
+│   ├── ARCHITECTURE.md               # System architecture
+│   ├── DEPLOYMENT.md                 # Production deployment
+│   └── MIGRATIONS.md                 # (also in backend/)
+├── Makefile                          # Common dev tasks
+├── LICENSE                           # Apache 2.0
+├── CHANGELOG.md                      # Version history
+└── README.md                         # This file
 ```
 
 ---
 
-## Build phases
-
-### Phase 1: Foundation (Days 1-2)
-- [ ] Backend skeleton: FastAPI + Postgres + pgvector + Redis
-- [ ] Ollama + Qwen 7B + bge-large pulled and serving
-- [ ] faster-whisper running on CPU
-- [ ] MiniMax TTS wrapper with F0 matching
-- [ ] DB schema: users, twins, persona, conversations, memories, voice_profiles
-
-### Phase 2: Web Onboarding (Days 2-3)
-- [ ] Next.js app with 5-step wizard
-- [ ] Questionnaire flow (15-20 questions, conversational)
-- [ ] Voice picker (6-8 curated voices, sample audio inline)
-- [ ] Telegram OAuth/Login Widget integration
-- [ ] POST to backend, triggers persona generation
-
-### Phase 3: Persona + Memory (Days 3-4)
-- [ ] Persona generation: questionnaire answers → structured persona prompt
-- [ ] Memory system: every conversation chunked + embedded + stored
-- [ ] Recall: at conversation start, pull relevant memories via vector search
-- [ ] Learning: extract signals from rated conversations, update persona
-
-### Phase 4: Telegram Bot (Days 4-5)
-- [ ] python-telegram-bot scaffold
-- [ ] Voice message handler: download → ASR → twin → TTS → reply audio
-- [ ] /help, /chat, /voice, /voices, /forget, /memory, /stats, /settings, /upgrade
-- [ ] Voice switching (temporary + permanent)
-
-### Phase 5: Integration + Testing (Days 5-6)
-- [ ] End-to-end test: web onboarding → Telegram first message → conversation flow
-- [ ] Load test: 10 concurrent users on 4070 Super
-- [ ] Voice quality test: F0 stability across 50 turns
-- [ ] Bug bash
-
-### Phase 6: Documentation + Run Guide (Day 6)
-- [ ] Deployment guide for user's 4070 Super
-- [ ] Run scripts: setup, start, stop, update
-- [ ] User guide for the web onboarding
-- [ ] Architecture diagram
-
----
-
-## Cost model (v1, just the user)
+## Cost (solo use)
 
 | Item | Monthly |
 |---|---|
-| Electricity (4070 Super, 24/7, ~220W) | ~$22 |
-| MiniMax TTS (~30 min/day for personal use) | ~$9 |
+| Electricity (4070 Super, ~220W, 24/7) | ~$22 |
+| MiniMax TTS (~30 min/day) | ~$9 |
 | **Total** | **~$31/mo** |
 
-Break-even: 1-2 paying Pro users ($9.99/mo).
+No paid tiers in v1.0.0. No payment system. No ads. No tracking.
 
-## Concurrency limit
+---
+
+## Concurrency
 
 - 1-5 concurrent users: snappy
 - 5-10: 5-8s response time
 - 10-15: 10-15s
 - 20+: needs second GPU or queueing
 
-For v1 (user + ~20 beta friends): single 4070 Super is plenty.
+For v1 (you + ~20 beta friends): single 4070 Super is plenty.
 
 ---
 
-## Open questions (resolved)
+## What's NOT in v1.0.0 (cut list)
 
-| Question | Decision |
-|---|---|
-| Stack | Local-first: Qwen 7B, bge-large, faster-whisper, SearXNG; MiniMax only for TTS |
-| Hardware | Single RTX 4070 Super (12GB VRAM) |
-| Target user (v1) | Just the user + ~20 beta friends (techies) |
-| Platform | Telegram only for v1 |
-| Voice switching | Permanent switch in v1, multi-profile in v2 |
-| Onboarding | Web (Next.js), 5-8 min |
-| Paid tiers | Skip for v1, focus on getting it working for self first |
+These are explicitly out of scope. See `docs/MVP_SPEC.md` for the full rationale.
 
-## Still to decide
+- Multi-device session management (one device is fine)
+- Password reset (use `make cli` or the CLI script)
+- WebRTC live voice (Telegram is fine for v1)
+- Voice cloning (cut permanently, not in any version)
+- Paid tiers / Stripe (parked to v-endgame)
+- Analytics dashboard
+- Web search UI for memories
+- Multi-language (English only)
 
-- Voice list: 6-8 curated reliable voices, or all 332?
-- Web search: enabled by default, or opt-in per message?
-- Memory retention: keep everything forever, or expire after N days?
-- Should the twin have a "mood" that changes based on conversation tone?
+---
+
+## Upgrading
+
+Within the 1.x line, all upgrades are backwards-compatible. To upgrade:
+
+```bash
+cd /path/to/twin_project
+git pull
+make migrate-up
+make run
+```
+
+To roll back:
+```bash
+git checkout v0.5.9    # or any previous tag
+make migrate-up
+```
+
+---
+
+## License
+
+Apache 2.0. See `LICENSE` for full text.
+
+Copyright 2026 Tico Internet LLC.
+
+---
+
+## Versioning
+
+This project uses [Semantic Versioning](https://semver.org/). Current: **v1.0.0**.
+
+- Tagged versions: `v1.0.0`, `v0.5.9`, `v0.5.0`...
+- See `CHANGELOG.md` for what's in each version
+- Use `make version` to check the current version

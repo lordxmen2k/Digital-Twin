@@ -149,7 +149,7 @@ Each of these is a separate decision with its own spec.
 ## 7. Open questions for the user
 
 1. **Deployment target** — is MVP "runs on your 4070 Super" or "deploys to a VPS with one click"? Affects Docker packaging and config defaults.
-2. **First-run experience for non-Gerald** — is the help page the only onboarding doc, or do we need a quickstart video / getting-started CLI?
+2. **First-run experience for a non-technical user** — is the help page the only onboarding doc, or do we need a quickstart video / getting-started CLI?
 3. **Voice for the twin** — should MVP default to a specific voice (e.g. "Calm Woman" based on user's pick), or always ask?
 4. **Memory review cadence** — should the system periodically surface memories for the user to confirm/edit, or just let them accumulate?
 5. **Telegram required for MVP?** — currently it's optional (you can use the web without it). Confirm that's the right call.

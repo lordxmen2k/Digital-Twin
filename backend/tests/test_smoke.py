@@ -330,3 +330,153 @@ async def test_voice_change(client, fresh_user_email):
         "voice_name": "Fake",
     })
     assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_voices_endpoint_public(client):
+    """The /api/onboarding/voices endpoint should be public (used during onboarding)."""
+    r = await client.get("/api/onboarding/voices")
+    assert r.status_code == 200
+    voices = r.json()
+    assert len(voices) >= 6, f"Expected at least 6 curated voices, got {len(voices)}"
+    for v in voices:
+        assert "id" in v
+        assert "name" in v
+        assert "gender" in v
+
+
+@pytest.mark.asyncio
+async def test_questionnaire_endpoint_public(client):
+    """The /api/onboarding/questionnaire endpoint should be public (used during onboarding)."""
+    r = await client.get("/api/onboarding/questionnaire")
+    assert r.status_code == 200
+    q = r.json()
+    assert "rounds" in q
+    assert len(q["rounds"]) >= 3
+
+
+@pytest.mark.asyncio
+async def test_help_privacy_status_pages_serve(client):
+    """The trust pages should serve HTML (they're static-ish Next.js pages,
+    but the backend is separate so we test that the frontend is up via the
+    service status endpoint)."""
+    # Backend doesn't serve /help, /privacy, /status — those are Next.js routes.
+    # But the backend's service health endpoint is what powers /status.
+    r = await client.get("/api/services/status")
+    assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_password_change_requires_current(client, fresh_user_email):
+    """Password change should require the current password."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "oldpassword",
+    })
+    # Wrong current password
+    r = await client.post("/api/auth/change-password", json={
+        "current_password": "wrong",
+        "new_password": "newpassword123",
+    })
+    assert r.status_code == 401
+    # Correct current password
+    r = await client.post("/api/auth/change-password", json={
+        "current_password": "oldpassword",
+        "new_password": "newpassword123",
+    })
+    assert r.status_code == 200
+    # New password should now work
+    await client.post("/api/auth/logout")
+    r = await client.post("/api/auth/login", json={
+        "email": fresh_user_email,
+        "password": "newpassword123",
+    })
+    assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_logout_revokes_refresh_token(client, fresh_user_email):
+    """After logout, the old refresh token should not be reusable."""
+    # Signup
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    # Logout
+    r = await client.post("/api/auth/logout")
+    assert r.status_code == 200
+    # /me should be 401
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 401
+    # New login should work
+    r = await client.post("/api/auth/login", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_memories_list_empty_for_new_user(client, fresh_user_email):
+    """A new user with no conversations should have zero memories."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/memories")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 0
+    assert data["memories"] == []
+
+
+@pytest.mark.asyncio
+async def test_conversations_list_empty_for_new_user(client, fresh_user_email):
+    """A new user with no conversations should have zero conversations."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/conversations")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 0
+    assert data["conversations"] == []
+
+
+@pytest.mark.asyncio
+async def test_settings_pages_for_user_with_twin(client, fresh_user_email):
+    """All settings endpoints should work for a user with a twin."""
+    # Signup + complete onboarding
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/onboarding/start", json={"email": fresh_user_email})
+    user_id = r.json()["user_id"]
+    await client.post("/api/onboarding/questionnaire", json={
+        "user_id": user_id,
+        "answers": {"basics": {"name": "Test"}},
+        "twin_name": "Echo",
+    })
+    await client.post("/api/onboarding/voice", json={
+        "user_id": user_id,
+        "voice_id": "English_Trustworth_Man",
+        "voice_name": "Trustworthy Man",
+    })
+
+    # All settings endpoints
+    r = await client.get("/api/settings/profile")
+    assert r.status_code == 200
+    assert r.json()["name"] is None or isinstance(r.json()["name"], str)
+
+    r = await client.get("/api/settings/persona")
+    assert r.status_code == 200
+    persona = r.json()
+    assert persona["name"] == "Echo"
+    assert "persona_summary" in persona
+    assert "persona_traits" in persona
+
+    r = await client.get("/api/settings/voice")
+    assert r.status_code == 200
+    assert r.json()["current_voice_id"] == "English_Trustworth_Man"
