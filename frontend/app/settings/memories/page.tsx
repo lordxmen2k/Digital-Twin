@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "../../auth-context";
+import { api } from "../../api-client";
 import { Loader2, Trash2, Pin, Database } from "lucide-react";
 
 type Memory = {

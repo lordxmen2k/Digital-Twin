@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import { api } from "../../auth-context";
+import { api } from "../../api-client";
 import { Loader2, RefreshCw, Check, Edit3, Save, X, Plus, Trash2, Sparkles } from "lucide-react";
 
 type Persona = {

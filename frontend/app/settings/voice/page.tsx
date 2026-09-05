@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "../../auth-context";
+import { api } from "../../api-client";
 import { Loader2, Volume2, Check } from "lucide-react";
 
 type Voice = {

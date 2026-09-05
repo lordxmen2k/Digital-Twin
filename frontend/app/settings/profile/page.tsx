@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAuth, api } from "../../auth-context";
+import { useAuth } from "../../auth-context";
+import { api } from "../../api-client";
 import { Loader2, Save, Check, MessageCircle, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 

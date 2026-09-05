@@ -25,11 +25,19 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info("app_starting", env=settings.app_env, name=settings.app_name)
 
-    # Initialize database schema (idempotent — safe to call on every startup)
-    from app.db.session import init_db
+    # Ensure pgvector is enabled (Alembic needs it). Then run any pending
+    # migrations. If Alembic is unconfigured, log a warning but continue
+    # (lets the app boot even with a broken schema, useful in dev).
+    from app.db.session import init_db, _alembic_upgrade_head
 
-    await init_db()
-    logger.info("db_schema_ready")
+    try:
+        await init_db()
+        await _alembic_upgrade_head()
+        logger.info("db_migrations_applied")
+    except Exception as e:
+        logger.error("db_migration_failed", error=str(e))
+        # Don't crash the app — fail loudly but keep going so the user can
+        # at least see the error in /api/services/status.
 
     # Initialize services
     app.state.llm = OllamaClient()
@@ -108,6 +116,17 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # No-cache for the API in dev so users always see the latest behavior.
+    # In prod, set behind a CDN and remove this.
+    if settings.is_dev:
+        @app.middleware("http")
+        async def no_cache_headers(request, call_next):
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+            return response
 
     # Mount routers
     from app.api.auth import router as auth_router

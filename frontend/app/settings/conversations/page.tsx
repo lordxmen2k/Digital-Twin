@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "../../auth-context";
+import { api } from "../../api-client";
 import { Loader2, Trash2, MessageCircle, ChevronRight, X } from "lucide-react";
 
 type Conversation = {

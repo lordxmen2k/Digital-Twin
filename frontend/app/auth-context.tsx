@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { useRouter, usePathname } from "next/navigation";
+import { api, ApiError } from "./api-client";
 
 export type User = {
   id: string;
@@ -24,27 +25,6 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(`${API}${path}`, {
-    ...init,
-    credentials: "include",  // send/receive cookies
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-  });
-  if (!r.ok) {
-    let detail = "Request failed";
-    try {
-      const data = await r.json();
-      detail = data.detail || detail;
-    } catch {
-      detail = await r.text();
-    }
-    throw new Error(detail);
-  }
-  return r.json();
-}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -114,5 +94,5 @@ export function useAuth(): AuthContextValue {
   return ctx;
 }
 
-// Export the api helper for use elsewhere
-export { api };
+// Re-export for convenience
+export { api, ApiError };

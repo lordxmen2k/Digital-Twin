@@ -119,23 +119,21 @@ if [ ! -f .env ]; then
   read -r _
 fi
 
-# Run migrations (Alembic not configured yet — fall back to raw schema init)
+# Run migrations (Alembic-managed schema)
 if [ -f "alembic.ini" ]; then
-  echo "→ Running DB migrations..."
-  alembic upgrade head || echo "✗ Alembic migration failed"
-else
-  echo "→ No alembic.ini found; initializing DB schema directly from models..."
-fi
-
-# Always run the schema init script (idempotent — uses CREATE TABLE IF NOT EXISTS under the hood)
-# Use plain `python` (respects activated venv) — NOT $PYTHON (which is `py -3.13` and bypasses venvs)
-python -c "
+  echo "→ Running DB migrations (Alembic)..."
+  # Enable pgvector first so Alembic can apply the schema
+  python -c "
 import asyncio
 from app.db.session import init_db
-
 asyncio.run(init_db())
-print('✓ Schema ready (pgvector + tables)')
-"
+print('✓ pgvector extension ready')
+" || echo "✗ pgvector setup failed"
+  alembic upgrade head || echo "✗ Alembic migration failed"
+else
+  echo "✗ No alembic.ini found in backend/ — this version requires Alembic"
+  exit 1
+fi
 
 # Optional: --reset flag to wipe all user data (for starting fresh with the new auth system)
 if [[ "${1:-}" == "--reset" ]] && docker ps | grep -q twin-postgres; then

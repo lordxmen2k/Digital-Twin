@@ -31,27 +31,55 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 async def init_db() -> None:
-    """Initialize the database: enable pgvector extension + create all tables.
+    """Initialize the database: ensure pgvector extension is enabled.
 
-    Also applies incremental schema migrations for new columns on existing tables.
-    Idempotent — safe to call multiple times.
+    Schema is managed by Alembic (run `alembic upgrade head` on first setup).
+    This function is kept as a safety net for `start_dev.sh` to make sure the
+    pgvector extension is enabled before Alembic tries to migrate.
     """
     async with engine.begin() as conn:
-        # Enable pgvector extension (requires the pgvector image; no-op on non-pgvector DBs)
+        # Enable pgvector extension (required by Vector columns).
+        # Idempotent — safe to call on every startup.
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        # Create all tables (no-op if they exist)
-        await conn.run_sync(Base.metadata.create_all)
-        # Incremental migrations: add new columns to existing tables
-        await _apply_migrations(conn)
+
+
+async def _alembic_upgrade_head() -> None:
+    """Run Alembic migrations to head. Sync helper run from startup.
+
+    Uses the synchronous migration API because Alembic itself is sync. We
+    do this in a thread to avoid blocking the event loop.
+    """
+    import asyncio
+    from pathlib import Path
+    import subprocess
+
+    backend_dir = Path(__file__).resolve().parent.parent.parent
+    if not (backend_dir / "alembic.ini").exists():
+        return  # No alembic config — nothing to do
+
+    def _run_alembic() -> str:
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=str(backend_dir),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"alembic upgrade failed: {result.stderr or result.stdout}"
+            )
+        return result.stdout
+
+    await asyncio.to_thread(_run_alembic)
 
 
 async def _apply_migrations(conn) -> None:
-    """Apply incremental schema migrations for columns added after the initial create_all.
+    """DEPRECATED: kept for backward compat. Use Alembic instead.
 
-    Add new migrations here as the schema evolves. Each migration should be idempotent
-    (use IF NOT EXISTS or check first).
+    Old idempotent migrations for v0.5.x. New changes should be Alembic
+    revisions under backend/migrations/versions/.
     """
-    # Migration: add password_hash and name to users table
     await conn.execute(text(
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)"
     ))

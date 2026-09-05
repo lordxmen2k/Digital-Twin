@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Loader2, Mic, Volume2, Check, UserPlus, Sparkles
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../auth-context";
+import { api } from "../api-client";
 
 // -------- Types matching the backend API --------
 type QuestionType = "text" | "textarea" | "choice" | "scale";
@@ -41,21 +42,7 @@ type Voice = {
 const STEPS = ["questionnaire", "voice", "telegram", "account", "done"] as const;
 type Step = (typeof STEPS)[number];
 
-// -------- API client --------
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(`${API}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-  });
-  if (!r.ok) {
-    const err = await r.text();
-    throw new Error(`API ${r.status}: ${err}`);
-  }
-  return r.json();
-}
+// api client is now in /api-client (shared)
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -531,7 +518,10 @@ function VoicePicker({
   async function playSample(voice: Voice) {
     setPlaying(voice.id);
     try {
-      const r = await fetch(`${API}/api/onboarding/voice_sample?voice_id=${voice.id}`);
+      const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const r = await fetch(`${baseUrl}/api/onboarding/voice_sample?voice_id=${voice.id}`, {
+        credentials: "include",
+      });
       if (r.ok) {
         const blob = await r.blob();
         const url = URL.createObjectURL(blob);
