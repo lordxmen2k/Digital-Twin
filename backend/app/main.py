@@ -131,12 +131,14 @@ def create_app() -> FastAPI:
     # Mount routers
     from app.api.auth import router as auth_router
     from app.api.conversations import router as conversations_router
+    from app.api.me import router as me_router
     from app.api.memories import router as memories_router
     from app.api.onboarding import router as onboarding_router
     from app.api.settings import router as settings_router
     from app.api.telegram_webhook import router as telegram_webhook_router
 
     app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
+    app.include_router(me_router, prefix="/api/me", tags=["me"])
     app.include_router(onboarding_router, prefix="/api/onboarding", tags=["onboarding"])
     app.include_router(settings_router, prefix="/api/settings", tags=["settings"])
     app.include_router(memories_router, prefix="/api/memories", tags=["memories"])

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useAuth } from "../auth-context";
-import { LogOut, Settings, User as UserIcon, HelpCircle } from "lucide-react";
+import { LogOut, Settings, User as UserIcon, HelpCircle, Activity } from "lucide-react";
 import { APP_VERSION } from "../version";
 
 export function Nav() {
@@ -29,6 +29,14 @@ export function Nav() {
           >
             <HelpCircle className="w-4 h-4" />
             <span className="hidden sm:inline">Help</span>
+          </Link>
+          <Link
+            href="/status"
+            className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1.5 px-3 py-1.5 rounded-md hover:bg-muted"
+            title="Service health"
+          >
+            <Activity className="w-4 h-4" />
+            <span className="hidden sm:inline">Status</span>
           </Link>
           {loading ? (
             <span className="text-sm text-muted-foreground">…</span>

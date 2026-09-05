@@ -232,13 +232,19 @@ async def logout(
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(user: User = Depends(get_current_user_from_access_token)):
+async def get_me(
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
     """Get the currently authenticated user's info."""
+    has_twin = (await db.execute(
+        select(Twin).where(Twin.user_id == user.id)
+    )).scalar_one_or_none() is not None
     return UserResponse(
         id=str(user.id),
         email=user.email,
         name=user.name,
-        has_twin=user.twin is not None,
+        has_twin=has_twin,
         telegram_linked=user.telegram_id is not None,
         onboarding_completed=user.onboarding_completed,
         tier=user.tier,

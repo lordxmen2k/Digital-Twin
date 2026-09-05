@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../auth-context";
 import { api } from "../../api-client";
-import { Loader2, Save, Check, MessageCircle, Trash2 } from "lucide-react";
+import { Loader2, Save, Check, MessageCircle, Trash2, AlertTriangle, Download } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -25,10 +25,12 @@ type Voice = {
 };
 
 export default function ProfilePage() {
-  const { user, refresh } = useAuth();
+  const { user, refresh, logout } = useAuth();
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [name, setName] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [telegramId, setTelegramId] = useState("");
   const [botUsername, setBotUsername] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,6 +93,59 @@ export default function ProfilePage() {
       setError(e.message);
     } finally {
       setLinking(false);
+    }
+  }
+
+  async function exportData() {
+    setExporting(true);
+    setError(null);
+    try {
+      const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const res = await fetch(`${baseUrl}/api/me/export`, {
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `digital-twin-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function deleteAccount() {
+    if (!confirm(
+      "Are you sure you want to permanently delete your account?\n\n" +
+      "This will delete your account, your twin, all conversations, all " +
+      "memories, and all voice profiles. This cannot be undone."
+    )) {
+      return;
+    }
+    // Double confirmation
+    if (!confirm("Really delete? Type this in your head: yes, delete everything.")) {
+      return;
+    }
+    setDeleting(true);
+    setError(null);
+    try {
+      await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/me`,
+        { method: "DELETE", credentials: "include" }
+      );
+      // Log out locally and redirect to home
+      await logout();
+      router.push("/");
+    } catch (e: any) {
+      setError(e.message);
+      setDeleting(false);
     }
   }
 
@@ -216,6 +271,46 @@ export default function ProfilePage() {
               </div>
             </>
           )}
+        </div>
+      </section>
+
+      {/* Danger zone: delete account */}
+      <section className="space-y-3 pt-6 border-t border-border/40">
+        <h2 className="text-lg font-semibold text-red-400">Delete account</h2>
+        <div className="glass rounded-2xl p-5 space-y-3 border border-red-500/20">
+          <p className="text-sm text-muted-foreground">
+            Permanently delete your account, your twin, all conversations, all
+            memories, and all voice profiles. <strong className="text-foreground">This cannot be undone.</strong>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            We recommend downloading a copy of your data first.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              onClick={exportData}
+              disabled={exporting}
+              className="btn-ghost text-sm flex items-center gap-2"
+            >
+              {exporting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              Download my data
+            </button>
+            <button
+              onClick={deleteAccount}
+              disabled={deleting}
+              className="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 text-sm rounded-xl px-4 py-2 flex items-center gap-2 disabled:opacity-50"
+            >
+              {deleting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <AlertTriangle className="w-4 h-4" />
+              )}
+              Delete my account
+            </button>
+          </div>
         </div>
       </section>
     </div>

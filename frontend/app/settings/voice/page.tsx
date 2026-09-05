@@ -101,6 +101,9 @@ export default function VoicePage() {
         <p className="text-muted-foreground mt-1">
           How your twin sounds. Change anytime.
         </p>
+        <p className="text-xs text-muted-foreground/70 mt-2 italic">
+          Sample: "Hey, this is what I sound like. Pick me if you like the way I talk."
+        </p>
       </header>
 
       {error && (
