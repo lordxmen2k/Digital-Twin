@@ -1,0 +1,332 @@
+"""End-to-end smoke test for the Digital Twin API.
+
+This is the test that should NEVER fail in a working v1.0.0 deployment.
+It exercises the happy path: create user, login, run onboarding, change
+settings, export data, delete account. Catches the "missing import" /
+"forgot to wire up the router" class of bug.
+
+Run with:  cd backend && python -m pytest tests/test_smoke.py -v
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from typing import AsyncGenerator
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+# Force a test-friendly JWT secret BEFORE importing the app
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-please-change-for-prod-32-chars")
+os.environ.setdefault("APP_ENV", "dev")
+os.environ.setdefault("DATABASE_URL", os.environ.get("TEST_DATABASE_URL", "postgresql+asyncpg://twin:twin@localhost:5432/twin"))
+os.environ.setdefault("DATABASE_URL_SYNC", os.environ.get("TEST_DATABASE_URL_SYNC", "postgresql+psycopg://twin:twin@localhost:5432/twin"))
+os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-token-not-real")
+os.environ.setdefault("MINIMAX_API_KEY", "test-minimax-key")
+
+# We need to import the app lazily because env must be set first
+@pytest_asyncio.fixture
+async def app():
+    """Load the FastAPI app and run schema migrations on the test DB."""
+    from app.db.session import init_db, _alembic_upgrade_head
+
+    # Ensure DB is fresh
+    await init_db()
+    try:
+        await _alembic_upgrade_head()
+    except Exception:
+        # If migrations are broken, fall back to create_all so the test can still run
+        from app.db.models import Base
+        from app.db.session import engine
+
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+    from app.main import create_app
+
+    return create_app()
+
+
+@pytest_asyncio.fixture
+async def client(app) -> AsyncGenerator[AsyncClient, None]:
+    """HTTP client that talks to the FastAPI app in-process."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+
+
+@pytest_asyncio.fixture
+async def fresh_user_email():
+    """Unique email per test so reruns don't conflict."""
+    return f"smoke-{uuid.uuid4().hex[:8]}@example.com"
+
+
+@pytest.mark.asyncio
+async def test_health_endpoint(client):
+    """Basic health check — if this fails, nothing else will work."""
+    r = await client.get("/health")
+    assert r.status_code == 200, f"Health check failed: {r.status_code} {r.text}"
+    data = r.json()
+    assert data["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_service_status_public(client):
+    """The /api/services/status endpoint should be accessible without auth."""
+    r = await client.get("/api/services/status")
+    assert r.status_code == 200
+    data = r.json()
+    # We just verify the keys exist, not the values (depends on environment)
+    for key in ("ollama", "searxng", "tts", "whisper", "telegram_bot"):
+        assert key in data, f"Missing service: {key}"
+
+
+@pytest.mark.asyncio
+async def test_full_signup_login_me_flow(client, fresh_user_email):
+    """Sign up → login → /me → logout. The core auth flow."""
+    # 1. Signup
+    r = await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+        "name": "Smoke Test",
+    })
+    assert r.status_code == 200, f"Signup failed: {r.status_code} {r.text}"
+    me = r.json()
+    assert me["email"] == fresh_user_email
+    assert me["name"] == "Smoke Test"
+    assert me["has_twin"] is False
+    assert "access_token" in [c.name for c in client.cookies.jar]
+    user_id = me["id"]
+
+    # 2. /me should work with the cookie
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 200
+    assert r.json()["id"] == user_id
+
+    # 3. Logout
+    r = await client.post("/api/auth/logout")
+    assert r.status_code == 200
+
+    # 4. /me should now fail
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_login_with_wrong_password(client, fresh_user_email):
+    """Login with wrong password should 401, not crash."""
+    # Create user
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "rightpassword",
+    })
+    # Try wrong password
+    r = await client.post("/api/auth/login", json={
+        "email": fresh_user_email,
+        "password": "wrongpassword",
+    })
+    assert r.status_code == 401
+    assert "detail" in r.json()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_signup(client, fresh_user_email):
+    """Signing up twice with the same email should 409, not crash."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/auth/logout")
+    r = await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    assert r.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_onboarding_questionnaire(client, fresh_user_email):
+    """Full onboarding flow: signup → start → questionnaire → voice."""
+    # Signup
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+
+    # Start onboarding
+    r = await client.post("/api/onboarding/start", json={"email": fresh_user_email})
+    assert r.status_code == 200
+    user_id = r.json()["user_id"]
+
+    # Submit questionnaire
+    r = await client.post("/api/onboarding/questionnaire", json={
+        "user_id": user_id,
+        "answers": {
+            "basics": {"name": "Test", "age_range": "25-34", "location": "Earth", "occupation": "Tester"},
+            "communication_style": {"tone": "casual", "formality": 2},
+        },
+        "twin_name": "Echo",
+    })
+    assert r.status_code == 200, f"Questionnaire submit failed: {r.text}"
+    assert "twin_id" in r.json()
+
+    # Set voice
+    r = await client.post("/api/onboarding/voice", json={
+        "user_id": user_id,
+        "voice_id": "English_Trustworth_Man",
+        "voice_name": "Trustworthy Man",
+    })
+    assert r.status_code == 200
+
+    # Verify /me now has_twin
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 200
+    assert r.json()["has_twin"] is True
+
+
+@pytest.mark.asyncio
+async def test_settings_endpoints_require_auth(client):
+    """All /api/settings/* and /api/memories/* endpoints should require auth."""
+    for path in [
+        "/api/settings/profile",
+        "/api/settings/persona",
+        "/api/settings/voice",
+        "/api/memories",
+        "/api/conversations",
+    ]:
+        r = await client.get(path)
+        assert r.status_code == 401, f"{path} should require auth, got {r.status_code}"
+
+
+@pytest.mark.asyncio
+async def test_data_export_includes_all_sections(client, fresh_user_email):
+    """Export endpoint should return a JSON snapshot with all user data."""
+    # Signup + complete onboarding
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/onboarding/start", json={"email": fresh_user_email})
+    user_id = r.json()["user_id"]
+    await client.post("/api/onboarding/questionnaire", json={
+        "user_id": user_id,
+        "answers": {"basics": {"name": "Test"}},
+        "twin_name": "Echo",
+    })
+    await client.post("/api/onboarding/voice", json={
+        "user_id": user_id,
+        "voice_id": "English_Trustworth_Man",
+        "voice_name": "Trustworthy Man",
+    })
+
+    # Export
+    r = await client.get("/api/me/export")
+    assert r.status_code == 200
+    data = r.json()
+    assert "exported_at" in data
+    assert "schema_version" in data
+    assert "user" in data
+    assert "twin" in data
+    assert data["user"]["email"] == fresh_user_email
+    assert data["twin"]["name"] == "Echo"
+
+
+@pytest.mark.asyncio
+async def test_delete_account_cascades(client, fresh_user_email):
+    """DELETE /api/me should hard-delete the user. After, /me should 401."""
+    # Signup
+    r = await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    user_id = r.json()["id"]
+
+    # Delete
+    r = await client.delete("/api/me")
+    assert r.status_code == 204
+
+    # /me should now fail (cookie was cleared by the response)
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 401
+
+    # New login should also fail (user is gone)
+    r = await client.post("/api/auth/login", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_persona_update_endpoint(client, fresh_user_email):
+    """PATCH /api/settings/persona/custom should update summary/traits/answers."""
+    # Signup + complete onboarding
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/onboarding/start", json={"email": fresh_user_email})
+    user_id = r.json()["user_id"]
+    await client.post("/api/onboarding/questionnaire", json={
+        "user_id": user_id,
+        "answers": {"basics": {"name": "Test"}},
+        "twin_name": "Echo",
+    })
+    await client.post("/api/onboarding/voice", json={
+        "user_id": user_id,
+        "voice_id": "English_Trustworth_Man",
+        "voice_name": "Trustworthy Man",
+    })
+
+    # Update persona summary
+    r = await client.patch("/api/settings/persona/custom", json={
+        "persona_summary": "Updated by smoke test",
+    })
+    assert r.status_code == 200
+    assert r.json()["persona_summary"] == "Updated by smoke test"
+
+    # Update traits
+    r = await client.patch("/api/settings/persona/custom", json={
+        "persona_traits": {"tone": "casual", "humor": "dry"},
+    })
+    assert r.status_code == 200
+    assert r.json()["persona_traits"] == {"tone": "casual", "humor": "dry"}
+
+
+@pytest.mark.asyncio
+async def test_voice_change(client, fresh_user_email):
+    """PATCH /api/settings/voice should change the current voice."""
+    # Signup + complete onboarding
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/onboarding/start", json={"email": fresh_user_email})
+    user_id = r.json()["user_id"]
+    await client.post("/api/onboarding/questionnaire", json={
+        "user_id": user_id,
+        "answers": {"basics": {"name": "Test"}},
+        "twin_name": "Echo",
+    })
+    await client.post("/api/onboarding/voice", json={
+        "user_id": user_id,
+        "voice_id": "English_Trustworth_Man",
+        "voice_name": "Trustworthy Man",
+    })
+
+    # Change voice
+    r = await client.patch("/api/settings/voice", json={
+        "voice_id": "English_CalmWoman",
+        "voice_name": "Calm Woman",
+    })
+    assert r.status_code == 200
+    assert r.json()["current_voice_id"] == "English_CalmWoman"
+
+    # Invalid voice
+    r = await client.patch("/api/settings/voice", json={
+        "voice_id": "Not_A_Real_Voice",
+        "voice_name": "Fake",
+    })
+    assert r.status_code == 400

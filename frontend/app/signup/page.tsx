@@ -118,6 +118,15 @@ export default function SignupPage() {
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
             Create account
           </button>
+
+          <p className="text-xs text-muted-foreground text-center">
+            By creating an account, you agree that all your data stays on
+            your computer. Read our{" "}
+            <Link href="/privacy" className="text-primary hover:underline">
+              privacy policy
+            </Link>
+            .
+          </p>
         </form>
 
         <p className="text-center text-sm text-muted-foreground">
