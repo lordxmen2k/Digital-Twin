@@ -152,9 +152,15 @@ export default function ConversationsPage() {
       )}
 
       {conversations.length === 0 ? (
-        <div className="glass rounded-2xl p-12 text-center space-y-3">
-          <MessageCircle className="w-10 h-10 text-muted-foreground mx-auto" />
-          <p className="text-muted-foreground">No conversations yet. Talk to your twin to get started.</p>
+        <div className="glass rounded-2xl p-8 sm:p-12 text-center space-y-4">
+          <MessageCircle className="w-12 h-12 text-muted-foreground mx-auto" />
+          <div className="space-y-2 max-w-md mx-auto">
+            <h3 className="text-lg font-medium">No conversations yet</h3>
+            <p className="text-sm text-muted-foreground">
+              Once you talk to your twin (in Telegram or on the web), your
+              conversation history will show up here.
+            </p>
+          </div>
         </div>
       ) : (
         <div className="space-y-2">

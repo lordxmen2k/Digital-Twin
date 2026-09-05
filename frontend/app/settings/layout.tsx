@@ -36,30 +36,36 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   if (!user) return null;
 
   return (
-    <main className="min-h-screen px-6 py-10">
-      <div className="max-w-5xl mx-auto grid lg:grid-cols-[220px_1fr] gap-10">
-        <aside className="space-y-1">
-          <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 px-3">
+    <main className="min-h-screen px-4 sm:px-6 py-6 sm:py-10">
+      <div className="max-w-5xl mx-auto lg:grid lg:grid-cols-[220px_1fr] lg:gap-10">
+        {/* Mobile: horizontal scrollable nav. Desktop: vertical sidebar. */}
+        <aside className="lg:space-y-1 -mx-4 sm:mx-0 lg:mx-0 mb-4 lg:mb-0">
+          <h2 className="hidden lg:block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 px-3">
             Settings
           </h2>
-          {SECTIONS.map((s) => {
-            const active = pathname === s.href;
-            const Icon = s.icon;
-            return (
-              <Link
-                key={s.href}
-                href={s.href}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition-colors ${
-                  active
-                    ? "bg-primary/10 text-primary font-medium"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {s.label}
-              </Link>
-            );
-          })}
+          <nav
+            className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible px-4 sm:px-0 pb-1 lg:pb-0 scrollbar-thin"
+            aria-label="Settings sections"
+          >
+            {SECTIONS.map((s) => {
+              const active = pathname === s.href;
+              const Icon = s.icon;
+              return (
+                <Link
+                  key={s.href}
+                  href={s.href}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm transition-colors whitespace-nowrap flex-shrink-0 ${
+                    active
+                      ? "bg-primary/10 text-primary font-medium"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {s.label}
+                </Link>
+              );
+            })}
+          </nav>
         </aside>
 
         <div className="min-w-0">{children}</div>

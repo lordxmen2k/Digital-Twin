@@ -354,6 +354,20 @@ function QuestionnaireFlow({
   const question = round.questions[qIdx];
   const isLastQuestion = roundIdx === questionnaire.rounds.length - 1 && qIdx === round.questions.length - 1;
 
+  // Time estimate: progress through total questions, scale estimated_minutes
+  // by how much is left.
+  const totalQuestions = questionnaire.rounds.reduce(
+    (sum, r) => sum + r.questions.length,
+    0
+  );
+  const answeredQuestions =
+    roundIdx * round.questions.length + qIdx;
+  const fractionDone = answeredQuestions / totalQuestions;
+  const minutesLeft = Math.max(
+    1,
+    Math.round(questionnaire.estimated_minutes * (1 - fractionDone))
+  );
+
   function setAnswer(value: any) {
     setAnswers({
       ...answers,
@@ -366,8 +380,14 @@ function QuestionnaireFlow({
   return (
     <div className="space-y-8">
       <div>
-        <p className="text-sm text-muted-foreground mb-1">
-          Round {roundIdx + 1} of {questionnaire.rounds.length} · Question {qIdx + 1} of {round.questions.length}
+        <p className="text-sm text-muted-foreground mb-1 flex items-center gap-2 flex-wrap">
+          <span>
+            Round {roundIdx + 1} of {questionnaire.rounds.length} · Question {qIdx + 1} of {round.questions.length}
+          </span>
+          <span className="text-muted-foreground/50">·</span>
+          <span>
+            About {minutesLeft} min{minutesLeft === 1 ? "" : "s"} left
+          </span>
         </p>
         <h2 className="text-3xl font-bold">{round.title}</h2>
         <p className="text-muted-foreground mt-1">{round.description}</p>
@@ -542,7 +562,11 @@ function VoicePicker({
       <div>
         <h2 className="text-3xl font-bold">Pick a voice</h2>
         <p className="text-muted-foreground mt-1">
-          You can change this anytime. Tap 🔊 to hear a sample.
+          Tap any speaker icon to hear a sample of that voice. You can change this
+          anytime later.
+        </p>
+        <p className="text-xs text-muted-foreground/70 mt-2 italic">
+          Sample: "Hey, this is what I sound like. Pick me if you like the way I talk."
         </p>
       </div>
 

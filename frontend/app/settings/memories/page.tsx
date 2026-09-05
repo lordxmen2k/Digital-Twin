@@ -102,9 +102,16 @@ export default function MemoriesPage() {
       </div>
 
       {memories.length === 0 ? (
-        <div className="glass rounded-2xl p-12 text-center space-y-3">
-          <Database className="w-10 h-10 text-muted-foreground mx-auto" />
-          <p className="text-muted-foreground">No memories yet. Talk to your twin to start building them.</p>
+        <div className="glass rounded-2xl p-8 sm:p-12 text-center space-y-4">
+          <Database className="w-12 h-12 text-muted-foreground mx-auto" />
+          <div className="space-y-2 max-w-md mx-auto">
+            <h3 className="text-lg font-medium">No memories yet</h3>
+            <p className="text-sm text-muted-foreground">
+              As you chat with your twin, it picks up on things about you —
+              your preferences, habits, important people. They'll appear here
+              so you can review, edit, or delete them anytime.
+            </p>
+          </div>
         </div>
       ) : (
         <div className="space-y-2">

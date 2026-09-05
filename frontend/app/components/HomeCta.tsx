@@ -1,14 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 import { useAuth } from "../auth-context";
 
 export function HomeCta() {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return <div className="h-14" />; // placeholder while we check
+    return (
+      <div className="flex items-center justify-center h-14">
+        <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+      </div>
+    );
   }
 
   if (user) {

@@ -55,3 +55,29 @@ html {
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(220 14% 24%);
 }
+
+/* Thin scrollbar for mobile horizontal-scroll navs (settings sidebar) */
+.scrollbar-thin::-webkit-scrollbar {
+  height: 4px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: hsl(220 14% 18%);
+  border-radius: 2px;
+}
+
+/* Touch-friendly tap targets: 44px min on mobile (Apple HIG) */
+@media (max-width: 640px) {
+  button, a {
+    min-height: 36px; /* slight relaxation vs Apple HIG 44px since this is desktop-first */
+  }
+}
+
+/* Better mobile text sizing — prevent iOS zoom on input focus */
+@supports (-webkit-touch-callout: none) {
+  input, textarea, select {
+    font-size: 16px;
+  }
+}
