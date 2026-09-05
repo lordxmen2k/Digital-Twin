@@ -1,0 +1,252 @@
+"""Database models for the digital twin."""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    ARRAY,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _uuid() -> uuid.UUID:
+    return uuid.uuid4()
+
+
+class Base(DeclarativeBase):
+    """SQLAlchemy declarative base."""
+
+    pass
+
+
+class User(Base):
+    """End user of the system (the person whose twin it is)."""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    name: Mapped[str | None] = mapped_column(String(100))
+    telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, index=True)
+    telegram_username: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Onboarding state
+    onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    onboarding_step: Mapped[str | None] = mapped_column(String(50))  # Current wizard step
+    questionnaire_answers: Mapped[dict | None] = mapped_column(JSONB)  # Raw answers
+
+    # Subscription
+    tier: Mapped[str] = mapped_column(String(20), default="free")  # free | pro | plus
+    messages_this_month: Mapped[int] = mapped_column(Integer, default=0)
+    messages_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Relationships
+    twin: Mapped["Twin"] = relationship(back_populates="user", uselist=False, cascade="all, delete")
+    conversations: Mapped[list["Conversation"]] = relationship(
+        back_populates="user", cascade="all, delete"
+    )
+    refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
+        back_populates="user", cascade="all, delete"
+    )
+
+
+class Twin(Base):
+    """The digital twin configuration for a user."""
+
+    __tablename__ = "twins"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+
+    # Identity
+    name: Mapped[str] = mapped_column(String(100))  # What the twin calls itself
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    # Voice configuration
+    default_voice_id: Mapped[str] = mapped_column(String(100))
+    default_voice_name: Mapped[str] = mapped_column(String(100))
+    current_voice_id: Mapped[str] = mapped_column(String(100))  # Active voice
+    current_voice_name: Mapped[str] = mapped_column(String(100))
+    voice_profiles: Mapped[list[dict]] = mapped_column(
+        JSONB, default=list
+    )  # Saved voice profiles: [{"name": "Work", "voice_id": "...", "voice_name": "..."}]
+
+    # Persona
+    persona_prompt: Mapped[str] = mapped_column(Text, default="")
+    persona_summary: Mapped[str] = mapped_column(Text, default="")
+    persona_traits: Mapped[dict] = mapped_column(JSONB, default=dict)
+    learning_signals: Mapped[list[dict]] = mapped_column(
+        JSONB, default=list
+    )  # Cumulative learning from conversations
+
+    # Stats
+    total_messages: Mapped[int] = mapped_column(Integer, default=0)
+    total_conversations: Mapped[int] = mapped_column(Integer, default=0)
+    avg_user_rating: Mapped[float | None] = mapped_column(Float)  # 1-5 stars
+
+    # Memory summary
+    memory_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    # Relationships
+    user: Mapped["User"] = relationship(back_populates="twin")
+
+
+class Conversation(Base):
+    """A chat session between user and twin."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    message_count: Mapped[int] = mapped_column(Integer, default=0)
+    user_rating: Mapped[int | None] = mapped_column(Integer)  # 1-5 from user
+    topic_summary: Mapped[str | None] = mapped_column(Text)
+    transcript: Mapped[list[dict]] = mapped_column(JSONB, default=list)  # Full turn log
+
+    # Relationships
+    user: Mapped["User"] = relationship(back_populates="conversations")
+    turns: Mapped[list["Turn"]] = relationship(
+        back_populates="conversation", cascade="all, delete", order_by="Turn.created_at"
+    )
+
+
+class Turn(Base):
+    """A single user→twin exchange (user message + twin reply)."""
+
+    __tablename__ = "turns"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    # User input
+    user_text: Mapped[str] = mapped_column(Text)  # Transcribed user audio
+    user_audio_duration_s: Mapped[float | None] = mapped_column(Float)
+    user_audio_was_voice: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    # Twin output
+    twin_text: Mapped[str] = mapped_column(Text)  # What the twin said (text)
+    twin_audio_duration_s: Mapped[float | None] = mapped_column(Float)
+    twin_voice_id: Mapped[str] = mapped_column(String(100))
+
+    # Feedback
+    user_rating: Mapped[int | None] = mapped_column(Integer)  # 1-5
+    user_feedback: Mapped[str | None] = mapped_column(Text)  # "that wasn't me"
+
+    # Memory
+    memories_used: Mapped[list[str]] = mapped_column(JSONB, default=list)  # Memory IDs referenced
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024))  # For semantic search
+
+    # Relationships
+    conversation: Mapped["Conversation"] = relationship(back_populates="turns")
+
+
+class Memory(Base):
+    """A piece of information the twin has learned about the user."""
+
+    __tablename__ = "memories"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    access_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    # Content
+    content: Mapped[str] = mapped_column(Text)  # "User's dog is named Max"
+    category: Mapped[str] = mapped_column(String(50), index=True)
+    # Categories: fact, preference, story, person, opinion, decision, event
+
+    # Source
+    source_type: Mapped[str] = mapped_column(String(20))  # questionnaire | conversation
+    source_turn_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    confidence: Mapped[float] = mapped_column(Float, default=0.8)  # 0-1
+
+    # Embedding for semantic search
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024))
+
+    # User control
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)  # User marked as important
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class VoiceProfile(Base):
+    """A saved voice configuration the user can switch between."""
+
+    __tablename__ = "voice_profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(50))  # "Default", "Work", "Late night"
+    voice_id: Mapped[str] = mapped_column(String(100))
+    voice_name: Mapped[str] = mapped_column(String(100))
+    speed: Mapped[float] = mapped_column(Float, default=1.0)
+    pitch: Mapped[int] = mapped_column(Integer, default=0)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class RefreshToken(Base):
+    """Long-lived refresh token for staying logged in. Revoked on logout."""
+
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # We store a hash of the token, not the token itself, so a DB dump doesn't
+    # give an attacker the ability to forge sessions.
+    token_hash: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Audit fields
+    user_agent: Mapped[str | None] = mapped_column(String(500))
+    ip_address: Mapped[str | None] = mapped_column(String(45))  # IPv6 max length
+
+    # Relationships
+    user: Mapped["User"] = relationship(back_populates="refresh_tokens")

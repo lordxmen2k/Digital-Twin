@@ -1,0 +1,290 @@
+"""Settings API: profile, persona, voice — all require auth."""
+from __future__ import annotations
+
+import structlog
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth_deps import get_current_user_from_access_token
+from app.core.config import get_settings
+from app.db.models import Twin, User
+from app.db.session import get_db
+
+logger = structlog.get_logger(__name__)
+router = APIRouter()
+
+
+# ----- Schemas -----
+
+class ProfileResponse(BaseModel):
+    id: str
+    email: str | None
+    name: str | None
+    telegram_id: int | None
+    telegram_username: str | None
+    tier: str
+    created_at: str
+    last_login_at: str | None
+
+
+class ProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=100)
+
+
+class PersonaResponse(BaseModel):
+    name: str
+    answers: dict
+    persona_summary: str
+    persona_traits: dict
+    total_messages: int
+    memory_count: int
+
+
+class PersonaUpdate(BaseModel):
+    answers: dict = Field(..., description="Updated questionnaire answers")
+
+
+class PersonaCustomUpdate(BaseModel):
+    """Direct edits to the persona summary, traits, and individual answers.
+
+    All fields are optional — send only the ones you want to change.
+    Skips LLM regeneration; your edits are saved as-is.
+    """
+    persona_summary: str | None = Field(
+        default=None, max_length=8000, description="The full persona prompt (markdown/notes)"
+    )
+    persona_traits: dict | None = Field(
+        default=None, description="Key-value trait map, e.g. {tone: 'casual', humor: 'dry'}"
+    )
+    answer_update: dict | None = Field(
+        default=None,
+        description="A single answer to update. Shape: {round_id, question_id, value}",
+    )
+
+
+class VoiceResponse(BaseModel):
+    current_voice_id: str
+    current_voice_name: str
+    default_voice_id: str
+    available_voices: list[dict]
+
+
+class VoiceUpdate(BaseModel):
+    voice_id: str
+    voice_name: str
+
+
+class LinkTelegramRequest(BaseModel):
+    telegram_id: int = Field(..., description="Your numeric Telegram user ID (use @userinfobot)")
+
+
+class LinkTelegramResponse(BaseModel):
+    success: bool
+    telegram_id: int
+    bot_username: str | None
+
+
+# ----- Endpoints -----
+
+@router.get("/profile", response_model=ProfileResponse)
+async def get_profile(user: User = Depends(get_current_user_from_access_token)):
+    return ProfileResponse(
+        id=str(user.id),
+        email=user.email,
+        name=user.name,
+        telegram_id=user.telegram_id,
+        telegram_username=user.telegram_username,
+        tier=user.tier,
+        created_at=user.created_at.isoformat(),
+        last_login_at=user.last_login_at.isoformat() if user.last_login_at else None,
+    )
+
+
+@router.patch("/profile", response_model=ProfileResponse)
+async def update_profile(
+    req: ProfileUpdate,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    if req.name is not None:
+        user.name = req.name
+    await db.commit()
+    await db.refresh(user)
+    logger.info("profile_updated", user_id=str(user.id))
+    return await get_profile(user)
+
+
+@router.get("/persona", response_model=PersonaResponse)
+async def get_persona(user: User = Depends(get_current_user_from_access_token)):
+    if not user.twin:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No twin yet — complete onboarding first",
+        )
+    return PersonaResponse(
+        name=user.twin.name,
+        answers=user.questionnaire_answers or {},
+        persona_summary=user.twin.persona_summary or "",
+        persona_traits=user.twin.persona_traits or {},
+        total_messages=user.twin.total_messages,
+        memory_count=user.twin.memory_count,
+    )
+
+
+@router.patch("/persona", response_model=PersonaResponse)
+async def update_persona(
+    req: PersonaUpdate,
+    request: Request,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update the questionnaire answers. Does NOT auto-regenerate the persona."""
+    if not user.twin:
+        raise HTTPException(404, "No twin yet")
+    user.questionnaire_answers = req.answers
+    await db.commit()
+    logger.info("persona_answers_updated", user_id=str(user.id))
+    return await get_persona(user)
+
+
+@router.patch("/persona/custom", response_model=PersonaResponse)
+async def update_persona_custom(
+    req: PersonaCustomUpdate,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Directly edit the persona summary, traits, and/or individual answers.
+
+    Use this for fine-tuning what your twin knows about you, without re-running
+    the questionnaire-based persona generation. All fields are optional —
+    send only the ones you want to change.
+    """
+    if not user.twin:
+        raise HTTPException(404, "No twin yet")
+    if req.persona_summary is not None:
+        user.twin.persona_summary = req.persona_summary
+    if req.persona_traits is not None:
+        user.twin.persona_traits = req.persona_traits
+    if req.answer_update is not None:
+        # Update a single answer in questionnaire_answers
+        round_id = req.answer_update.get("round_id")
+        question_id = req.answer_update.get("question_id")
+        value = req.answer_update.get("value")
+        if not round_id or not question_id:
+            raise HTTPException(
+                400,
+                "answer_update must include 'round_id', 'question_id', and 'value'",
+            )
+        answers = dict(user.questionnaire_answers or {})
+        round_dict = dict(answers.get(round_id) or {})
+        round_dict[question_id] = value
+        answers[round_id] = round_dict
+        user.questionnaire_answers = answers
+    await db.commit()
+    await db.refresh(user.twin)
+    logger.info(
+        "persona_custom_updated",
+        user_id=str(user.id),
+        traits_count=len(req.persona_traits or {}),
+        summary_length=len(req.persona_summary or ""),
+        updated_answer=req.answer_update is not None,
+    )
+    return await get_persona(user)
+
+
+@router.post("/persona/regenerate", response_model=PersonaResponse)
+async def regenerate_persona(
+    request: Request,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Re-run the LLM to regenerate the persona prompt from the current questionnaire answers."""
+    if not user.twin:
+        raise HTTPException(404, "No twin yet — complete onboarding first")
+    if not user.questionnaire_answers:
+        raise HTTPException(400, "No questionnaire answers to regenerate from")
+
+    # Use the PersonaService already created at app startup (in main.py lifespan)
+    persona_service = request.app.state.persona
+    try:
+        await persona_service.generate_initial_persona(db, user, user.twin)
+        await db.commit()
+        logger.info("persona_regenerated", user_id=str(user.id))
+    except Exception as e:
+        logger.error("persona_regeneration_failed", user_id=str(user.id), error=str(e))
+        raise HTTPException(500, f"Persona regeneration failed: {e}")
+
+    return await get_persona(user)
+
+
+@router.get("/voice", response_model=VoiceResponse)
+async def get_voice(user: User = Depends(get_current_user_from_access_token)):
+    if not user.twin:
+        raise HTTPException(404, "No twin yet")
+    return VoiceResponse(
+        current_voice_id=user.twin.current_voice_id,
+        current_voice_name=user.twin.current_voice_name,
+        default_voice_id=user.twin.default_voice_id,
+        available_voices=get_settings().curated_voices,
+    )
+
+
+@router.patch("/voice", response_model=VoiceResponse)
+async def update_voice(
+    req: VoiceUpdate,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    if not user.twin:
+        raise HTTPException(404, "No twin yet")
+    # Validate voice_id
+    valid_ids = {v["id"] for v in get_settings().curated_voices}
+    if req.voice_id not in valid_ids:
+        raise HTTPException(400, f"Unknown voice_id: {req.voice_id}")
+    user.twin.current_voice_id = req.voice_id
+    user.twin.current_voice_name = req.voice_name
+    await db.commit()
+    logger.info("voice_changed", user_id=str(user.id), voice=req.voice_id)
+    return await get_voice(user)
+
+
+@router.post("/link-telegram", response_model=LinkTelegramResponse)
+async def link_telegram(
+    req: LinkTelegramRequest,
+    request: Request,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Link a Telegram user ID to your account so the bot can route messages to your twin.
+
+    To find your Telegram user ID, message @userinfobot on Telegram.
+    """
+    # Check that this telegram_id isn't already linked to another user
+    stmt = select(User).where(
+        User.telegram_id == req.telegram_id,
+        User.id != user.id,
+    )
+    other = (await db.execute(stmt)).scalar_one_or_none()
+    if other:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This Telegram account is already linked to another user",
+        )
+
+    user.telegram_id = req.telegram_id
+    user.telegram_username = None  # Will be updated by the bot on next message
+    await db.commit()
+    logger.info("telegram_linked", user_id=str(user.id), telegram_id=req.telegram_id)
+
+    bot_username = (
+        request.app.state.telegram_bot_username
+        if hasattr(request.app.state, "telegram_bot_username")
+        else None
+    )
+
+    return LinkTelegramResponse(
+        success=True,
+        telegram_id=req.telegram_id,
+        bot_username=bot_username,
+    )

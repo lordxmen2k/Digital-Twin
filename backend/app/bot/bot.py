@@ -1,0 +1,495 @@
+"""Telegram bot — voice-first AI companion.
+
+Architecture:
+- Uses python-telegram-bot v21+ async API
+- Two modes: polling (dev) and webhook (prod)
+- Voice messages are the primary input; text messages also supported
+- All long-running ops (TTS, ASR, LLM) are async
+- The bot holds no state of its own — all state lives in Postgres
+"""
+from __future__ import annotations
+
+import asyncio
+import io
+import uuid
+from datetime import datetime, timezone
+
+import structlog
+from sqlalchemy import select
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.db.models import Conversation, Memory, Turn, Twin, User
+from app.db.session import AsyncSessionLocal
+from app.services.llm import OllamaClient
+from app.services.memory import MemoryService
+from app.services.persona import PersonaService
+from app.services.search import SearchService
+from app.services.twin import TwinService
+from app.services.voice_out import TTSService
+from app.services.voice_in import get_transcriber
+
+logger = structlog.get_logger(__name__)
+
+
+HELP_TEXT = """🎙️ *Your Digital Twin*
+
+I learn from you. The more we talk, the more I sound like you.
+
+*How to talk to me*
+Just send a voice message. I'll reply with a voice message. That's the whole point.
+
+*Slash commands*
+/help — this menu
+/chat — start a fresh conversation
+/voice — change my voice (try different ones, set your favorite)
+/voices — hear samples of all available voices
+/forget — forget the last thing I said (and the memory of it)
+/memory — see what I remember about you
+/stats — how much I've learned
+/settings — quick personality adjustments
+/upgrade — go Pro (unlimited messages, more voices, web search)
+
+*Tips*
+• Long-press a voice message to save it
+• Reply "not me" to any of my messages if I get something wrong — I'll learn
+• Use /voice to try a different voice for a day, or make it permanent
+
+Have fun. I'm listening. 🎧"""
+
+
+class TelegramBot:
+    """Wraps a python-telegram-bot Application with all our handlers."""
+
+    def __init__(self, twin_service: TwinService):
+        self.twin = twin_service
+        self.settings = get_settings()
+        self.transcriber = get_transcriber()
+        self._app: Application | None = None
+        self._bot_username: str | None = None
+
+    async def start(self) -> None:
+        """Build and start the bot."""
+        if not self.settings.telegram_bot_token:
+            raise RuntimeError("TELEGRAM_BOT_TOKEN not set in .env")
+
+        builder = Application.builder().token(self.settings.telegram_bot_token)
+        if self.settings.telegram_use_webhook and self.settings.telegram_webhook_url:
+            # Webhook mode (production)
+            builder = builder.webhook_url(self.settings.telegram_webhook_url)
+        self._app = builder.build()
+        self._register_handlers()
+        bot_info = await self._app.bot.get_me()
+        self._bot_username = bot_info.username
+        logger.info("telegram_bot_started", username=self._bot_username)
+
+        if self.settings.telegram_use_webhook:
+            await self._app.start()
+            await self._app.updater.start_webhook(
+                listen="0.0.0.0",
+                port=8443,
+                url_path=self.settings.telegram_webhook_url.split("/")[-1],
+                webhook_url=self.settings.telegram_webhook_url,
+            )
+        else:
+            # Polling mode (dev)
+            await self._app.initialize()
+            await self._app.start()
+            await self._app.updater.start_polling()
+        logger.info("telegram_bot_running")
+
+    async def stop(self) -> None:
+        if self._app:
+            await self._app.updater.stop()
+            await self._app.stop()
+            await self._app.shutdown()
+            logger.info("telegram_bot_stopped")
+
+    @property
+    def username(self) -> str | None:
+        return self._bot_username
+
+    def _register_handlers(self) -> None:
+        assert self._app is not None
+        self._app.add_handler(CommandHandler("start", self._cmd_start))
+        self._app.add_handler(CommandHandler("help", self._cmd_help))
+        self._app.add_handler(CommandHandler("chat", self._cmd_chat))
+        self._app.add_handler(CommandHandler("voice", self._cmd_voice))
+        self._app.add_handler(CommandHandler("voices", self._cmd_voices))
+        self._app.add_handler(CommandHandler("forget", self._cmd_forget))
+        self._app.add_handler(CommandHandler("memory", self._cmd_memory))
+        self._app.add_handler(CommandHandler("stats", self._cmd_stats))
+        self._app.add_handler(CommandHandler("settings", self._cmd_settings))
+        self._app.add_handler(CommandHandler("upgrade", self._cmd_upgrade))
+        # Voice and text messages
+        self._app.add_handler(MessageHandler(filters.VOICE, self._on_voice))
+        self._app.add_handler(MessageHandler(filters.AUDIO, self._on_voice))
+        self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_text))
+        # Callback queries (button presses)
+        self._app.add_handler(CallbackQueryHandler(self._on_callback))
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    async def _get_user(self, db: AsyncSession, telegram_id: int) -> User | None:
+        stmt = select(User).where(User.telegram_id == telegram_id)
+        return (await db.execute(stmt)).scalar_one_or_none()
+
+    async def _send_typing(self, update: Update) -> None:
+        """Send 'typing' indicator while we work."""
+        try:
+            await update.effective_chat.send_action("record_voice")
+        except Exception:
+            pass
+
+    async def _send_voice_reply(
+        self, update: Update, audio_bytes: bytes, caption: str | None = None
+    ) -> None:
+        """Send a voice message reply. Telegram accepts MP3/OGG Opus."""
+        await update.effective_chat.send_voice(
+            voice=io.BytesIO(audio_bytes), caption=caption, parse_mode=ParseMode.MARKDOWN
+        )
+
+    # ------------------------------------------------------------------
+    # Commands
+    # ------------------------------------------------------------------
+    async def _cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Welcome message for new and returning users."""
+        user_tg = update.effective_user
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+
+        if not user or not user.onboarding_completed:
+            await update.effective_chat.send_message(
+                f"👋 Hi {user_tg.first_name}! I'm not set up yet.\n\n"
+                f"Open {self.settings.api_base_url.replace(':8000', ':3000')}/onboarding "
+                f"to create your twin. It takes about 5-8 minutes.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+            return
+
+        await update.effective_chat.send_message(
+            f"👋 Welcome back, {user_tg.first_name}!\n\n"
+            f"Your twin is ready. Send me a voice message to start talking.\n\n"
+            f"Type /help anytime to see what I can do.",
+        )
+
+    async def _cmd_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await update.effective_chat.send_message(HELP_TEXT, parse_mode=ParseMode.MARKDOWN)
+
+    async def _cmd_chat(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Start a fresh conversation."""
+        user_tg = update.effective_user
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            if not user:
+                await update.effective_chat.send_message("Please complete onboarding first.")
+                return
+            await self.twin.start_new_conversation(db, user)
+        await update.effective_chat.send_message("🆕 New conversation started. Send a voice message.")
+
+    async def _cmd_voice(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show voice picker (curated voices with sample buttons)."""
+        voices = self.settings.curated_voices
+        # Group by gender for cleaner display
+        male = [v for v in voices if v["gender"] == "male"][:6]
+        female = [v for v in voices if v["gender"] == "female"][:6]
+        # Build buttons: 2 cols
+        keyboard = []
+        row = []
+        for v in male + female:
+            row.append(
+                InlineKeyboardButton(
+                    f"🎙️ {v['name']}",
+                    callback_data=f"voice_set:{v['id']}:{v['name']}",
+                )
+            )
+            if len(row) == 2:
+                keyboard.append(row)
+                row = []
+        if row:
+            keyboard.append(row)
+        keyboard.append(
+            [InlineKeyboardButton("🎧 Hear a sample first", callback_data="voice_samples")]
+        )
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            current = user.twin.current_voice_name if user and user.twin else "?"
+        await update.effective_chat.send_message(
+            f"🎙️ *Current voice:* {current}\n\nPick a new voice:",
+            reply_markup=reply_markup,
+            parse_mode=ParseMode.MARKDOWN,
+        )
+
+    async def _cmd_voices(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Generate a sample for each curated voice and send as a voice message."""
+        await update.effective_chat.send_message(
+            "🎧 Generating samples... give me a moment."
+        )
+        sample_text = "Hey, this is what I sound like. Pick me if you like it."
+        voices = self.settings.curated_voices
+        for v in voices[:8]:  # Cap at 8 to avoid spamming
+            try:
+                audio = await self.twin.tts.synthesize(
+                    text=sample_text, voice_id=v["id"]
+                )
+                await update.effective_chat.send_voice(
+                    voice=io.BytesIO(audio), caption=f"🎙️ {v['name']}"
+                )
+            except Exception as e:
+                logger.warning("voice_sample_failed", voice=v["id"], error=str(e))
+        await update.effective_chat.send_message(
+            "Use /voice to set your favorite."
+        )
+
+    async def _cmd_forget(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Forget the last conversation (and the memories extracted from it)."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user:
+                return
+            # Find the last conversation
+            stmt = (
+                select(Conversation)
+                .where(Conversation.user_id == user.id)
+                .order_by(Conversation.started_at.desc())
+                .limit(1)
+            )
+            conv = (await db.execute(stmt)).scalar_one_or_none()
+            if not conv:
+                await update.effective_chat.send_message("Nothing to forget.")
+                return
+            n = await self.twin.memory.forget_last_conversation(db, user.id, conv.id)
+            conv.ended_at = datetime.now(timezone.utc)
+            await db.commit()
+        await update.effective_chat.send_message(
+            f"🧹 Forgotten. {n} memor{'y' if n == 1 else 'ies'} wiped from the last conversation."
+        )
+
+    async def _cmd_memory(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show the user's memories."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user:
+                return
+            memories = await self.twin.memory.list_all(db, user.id, limit=30)
+        if not memories:
+            await update.effective_chat.send_message("I don't remember anything about you yet. Let's talk!")
+            return
+        lines = [f"🧠 *I remember {len(memories)} things about you:*\n"]
+        for m in memories[:30]:
+            icon = {"preference": "❤️", "opinion": "💭", "fact": "📌", "person": "👤", "story": "📖", "decision": "✋", "event": "📅"}.get(m.category, "•")
+            lines.append(f"{icon} {m.content}")
+        await update.effective_chat.send_message("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+
+    async def _cmd_stats(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show learning progress."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user:
+                return
+            twin = (await db.execute(select(Twin).where(Twin.user_id == user.id))).scalar_one()
+        rating = f"{twin.avg_user_rating:.1f}⭐" if twin.avg_user_rating else "no ratings yet"
+        await update.effective_chat.send_message(
+            f"📊 *Your twin's stats*\n\n"
+            f"💬 Total messages: {twin.total_messages}\n"
+            f"🧠 Memories stored: {twin.memory_count}\n"
+            f"⭐ Avg user rating: {rating}\n"
+            f"🎙️ Current voice: {twin.current_voice_name}\n",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+
+    async def _cmd_settings(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show settings."""
+        await update.effective_chat.send_message(
+            "⚙️ *Settings*\n\n"
+            "/voice — change my voice\n"
+            "/memory — see what I remember\n"
+            "/forget — wipe last conversation\n\n"
+            "_More settings coming soon._",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+
+    async def _cmd_upgrade(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Pro tier upsell."""
+        await update.effective_chat.send_message(
+            "✨ *Go Pro*\n\n"
+            "• Unlimited messages (free = 20/mo)\n"
+            "• All 12 voices (free = 6)\n"
+            "• Web search (news, weather, etc.)\n"
+            "• Voice switching profiles\n"
+            "• Weekly growth reports\n\n"
+            "$9.99/mo or $19.99/mo for Plus\n\n"
+            "_Payments coming soon. For now, this is free._",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+
+    # ------------------------------------------------------------------
+    # Voice + text handlers
+    # ------------------------------------------------------------------
+    async def _on_voice(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Main handler: receive voice message, transcribe, generate reply, send audio."""
+        user_tg = update.effective_user
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            if not user or not user.onboarding_completed:
+                await update.effective_chat.send_message("Please complete onboarding first.")
+                return
+
+        await self._send_typing(update)
+
+        # Download the voice file
+        voice = update.message.voice or update.message.audio
+        if not voice:
+            return
+        tg_file = await context.bot.get_file(voice.file_id)
+        audio_bytes = bytes(await tg_file.download_as_bytearray())
+
+        # Transcribe
+        try:
+            user_text = await self.transcriber.transcribe_bytes(
+                audio_bytes, suffix=".ogg", language="en"
+            )
+        except Exception as e:
+            logger.error("transcription_failed", error=str(e))
+            await update.effective_chat.send_message(
+                "Sorry, I couldn't understand the audio. Try again?"
+            )
+            return
+
+        if not user_text.strip():
+            await update.effective_chat.send_message("I didn't catch that. Try again?")
+            return
+
+        # Process the turn
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            try:
+                reply = await self.twin.process_turn(
+                    db=db,
+                    user=user,
+                    user_text=user_text,
+                    user_audio_duration_s=voice.duration,
+                    is_voice=True,
+                )
+            except Exception as e:
+                logger.error("twin_process_turn_failed", error=str(e))
+                await update.effective_chat.send_message(
+                    "Something went wrong on my end. Try again in a moment."
+                )
+                return
+
+        # Send the voice reply
+        try:
+            await self._send_voice_reply(
+                update, reply.audio, caption=f"_{reply.text}_" if len(reply.text) < 100 else None
+            )
+        except Exception as e:
+            logger.error("voice_send_failed", error=str(e))
+            # Fall back to text
+            await update.effective_chat.send_message(reply.text)
+
+    async def _on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Text message handler — same flow as voice but skip ASR."""
+        user_tg = update.effective_user
+        user_text = update.message.text
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            if not user or not user.onboarding_completed:
+                await update.effective_chat.send_message("Please complete onboarding first.")
+                return
+
+        await self._send_typing(update)
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            try:
+                reply = await self.twin.process_turn(
+                    db=db,
+                    user=user,
+                    user_text=user_text,
+                    user_audio_duration_s=None,
+                    is_voice=False,
+                )
+            except Exception as e:
+                logger.error("twin_process_turn_failed", error=str(e))
+                await update.effective_chat.send_message("Something went wrong. Try again.")
+                return
+
+        try:
+            await self._send_voice_reply(update, reply.audio, caption=f"_{reply.text}_" if len(reply.text) < 100 else None)
+        except Exception:
+            await update.effective_chat.send_message(reply.text)
+
+    # ------------------------------------------------------------------
+    # Callback queries (button presses)
+    # ------------------------------------------------------------------
+    async def _on_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        data = query.data or ""
+
+        if data.startswith("voice_set:"):
+            _, voice_id, voice_name = data.split(":", 2)
+            async with AsyncSessionLocal() as db:
+                user = await self._get_user(db, update.effective_user.id)
+                if not user:
+                    return
+                twin = (await db.execute(select(Twin).where(Twin.user_id == user.id))).scalar_one()
+                twin.current_voice_id = voice_id
+                twin.current_voice_name = voice_name
+                await db.commit()
+            # Generate a sample so the user can hear it
+            try:
+                audio = await self.twin.tts.synthesize(
+                    text="Hey, this is my new voice. What do you think?",
+                    voice_id=voice_id,
+                )
+                await query.message.reply_voice(
+                    voice=io.BytesIO(audio), caption=f"✅ Voice changed to {voice_name}"
+                )
+            except Exception as e:
+                await query.message.reply_text(f"✅ Voice changed to {voice_name}")
+
+        elif data == "voice_samples":
+            await self._cmd_voices(update, context)
+
+
+# Standalone runner
+async def run_bot() -> None:
+    """Run the bot standalone (separate from the FastAPI server)."""
+    settings = get_settings()
+    setup_logging()
+
+    # Build all services
+    async with OllamaClient() as llm:
+        tts = TTSService()
+        search = SearchService()
+        persona = PersonaService(llm)
+        memory = MemoryService(llm)
+        twin = TwinService(llm=llm, tts=tts, memory=memory, persona=persona, search=search)
+
+        bot = TelegramBot(twin)
+        await bot.start()
+
+        # Idle forever (until Ctrl+C)
+        try:
+            await asyncio.Event().wait()
+        except (KeyboardInterrupt, SystemExit):
+            pass
+        finally:
+            await bot.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(run_bot())

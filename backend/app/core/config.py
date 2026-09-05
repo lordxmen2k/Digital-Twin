@@ -1,0 +1,123 @@
+"""Application configuration loaded from environment variables."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """All runtime configuration. Reads from .env or environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # App
+    app_name: str = "Digital Twin"
+    app_env: Literal["dev", "staging", "prod"] = "dev"
+    debug: bool = True
+    log_level: str = "INFO"
+
+    # Server
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+    api_base_url: str = "http://localhost:8000"  # Used for webhooks
+    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+    # Database
+    database_url: str = "postgresql+asyncpg://twin:twin@localhost:5432/twin"
+    database_url_sync: str = "postgresql+psycopg://twin:twin@localhost:5432/twin"
+
+    # Redis
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Auth
+    jwt_secret: str = "CHANGE_ME_TO_A_RANDOM_64_CHAR_STRING"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_days: int = 30
+
+    # Telegram
+    telegram_bot_token: str = ""  # Get from @BotFather
+    telegram_bot_username: str = ""  # e.g. "MyTwinBot"
+    telegram_webhook_url: str = ""  # e.g. "https://api.example.com/telegram/webhook"
+    telegram_use_webhook: bool = False  # False = polling (easier for dev)
+
+    # Ollama (local LLM + embeddings)
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_llm_model: str = "qwen2.5:7b-instruct-q4_K_M"
+    ollama_embed_model: str = "bge-large"
+    ollama_timeout: int = 60
+
+    # Whisper (local ASR)
+    whisper_model: str = "large-v3"  # faster-whisper model name
+    whisper_device: str = "cpu"  # "cpu" or "cuda"
+    whisper_compute_type: str = "int8"  # "int8", "float16", "float32"
+    whisper_cache_dir: Path = Path("./.cache/whisper")
+
+    # SearXNG (local web search)
+    searxng_url: str = "http://localhost:8888"
+    searxng_timeout: int = 10
+
+    # MiniMax TTS (only external API)
+    # Get MINIMAX_API_KEY from https://platform.minimax.io → API Keys
+    # Get MINIMAX_GROUP_ID from the same dashboard (project-level identifier)
+    minimax_api_key: str = ""  # Bearer token
+    minimax_group_id: str = ""  # Project Group ID
+    minimax_t2a_url: str = "https://api.minimax.io/v1/t2a_v2"  # Use api.minimaxi.chat for mainland China
+    minimax_tts_model: str = "speech-2.6-turbo"  # Good balance of quality and latency
+    minimax_tts_default_voice: str = "English_Trustworth_Man"
+    minimax_f0_target_hz_male: float = 130.0
+    minimax_f0_target_hz_female: float = 200.0
+    minimax_f0_tolerance_hz: float = 15.0
+    minimax_tts_cache_dir: Path = Path("./.cache/tts")
+
+    # Curated voice list (the reliable ones from the audit)
+    curated_voices: list[dict] = Field(
+        default_factory=lambda: [
+            {"id": "English_Trustworth_Man", "name": "Trustworthy Man", "gender": "male", "f0": 130},
+            {"id": "English_magnetic_voiced_man", "name": "Magnetic Man", "gender": "male", "f0": 125},
+            {"id": "English_Deep-VoicedGentleman", "name": "Deep-voiced Gentleman", "gender": "male", "f0": 110},
+            {"id": "English_Gentle-voiced_man", "name": "Gentle-voiced Man", "gender": "male", "f0": 140},
+            {"id": "English_ReservedYoungMan", "name": "Reserved Young Man", "gender": "male", "f0": 145},
+            {"id": "English_Jovialman", "name": "Jovial Man", "gender": "male", "f0": 135},
+            {"id": "English_CalmWoman", "name": "Calm Woman", "gender": "female", "f0": 195},
+            {"id": "English_Upbeat_Woman", "name": "Upbeat Woman", "gender": "female", "f0": 210},
+            {"id": "English_LovelyLady", "name": "Lovely Lady", "gender": "female", "f0": 205},
+            {"id": "English_Graceful_Lady", "name": "Graceful Lady", "gender": "female", "f0": 200},
+            {"id": "English_PlayfulGirl", "name": "Playful Girl", "gender": "female", "f0": 220},
+            {"id": "English_WhimsicalGirl", "name": "Whimsical Girl", "gender": "female", "f0": 225},
+        ]
+    )
+
+    # Subscription tiers (v1: enforcement disabled, but schema is in place)
+    free_tier_messages_per_month: int = 20
+    pro_tier_price_cents: int = 999
+    plus_tier_price_cents: int = 1999
+
+    # Persona / memory
+    persona_questionnaire_rounds: int = 5
+    memory_retrieval_top_k: int = 5
+    memory_relevance_threshold: float = 0.7  # cosine similarity
+    audio_storage_ttl_seconds: int = 300  # Audio deleted 5 min after transcription
+    conversation_history_max_turns: int = 50  # Last N turns kept in context window
+
+    @property
+    def is_dev(self) -> bool:
+        return self.app_env == "dev"
+
+    @property
+    def is_prod(self) -> bool:
+        return self.app_env == "prod"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Singleton settings instance."""
+    return Settings()

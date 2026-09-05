@@ -1,0 +1,69 @@
+"use client";
+
+import { useEffect } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import Link from "next/link";
+import { User, Brain, Mic, Database, MessageCircle, AlertCircle } from "lucide-react";
+import { useAuth } from "../auth-context";
+
+const SECTIONS = [
+  { href: "/settings/profile", label: "Profile", icon: User },
+  { href: "/settings/persona", label: "Persona", icon: Brain },
+  { href: "/settings/voice", label: "Voice", icon: Mic },
+  { href: "/settings/memories", label: "Memories", icon: Database },
+  { href: "/settings/conversations", label: "Conversations", icon: MessageCircle },
+];
+
+export default function SettingsLayout({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (!loading && !user) {
+      router.push("/login");
+    }
+  }, [user, loading, router]);
+
+  if (loading) {
+    return (
+      <main className="min-h-screen flex items-center justify-center">
+        <div className="text-muted-foreground">Loading…</div>
+      </main>
+    );
+  }
+
+  if (!user) return null;
+
+  return (
+    <main className="min-h-screen px-6 py-10">
+      <div className="max-w-5xl mx-auto grid lg:grid-cols-[220px_1fr] gap-10">
+        <aside className="space-y-1">
+          <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 px-3">
+            Settings
+          </h2>
+          {SECTIONS.map((s) => {
+            const active = pathname === s.href;
+            const Icon = s.icon;
+            return (
+              <Link
+                key={s.href}
+                href={s.href}
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition-colors ${
+                  active
+                    ? "bg-primary/10 text-primary font-medium"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                {s.label}
+              </Link>
+            );
+          })}
+        </aside>
+
+        <div className="min-w-0">{children}</div>
+      </div>
+    </main>
+  );
+}

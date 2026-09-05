@@ -1,0 +1,58 @@
+# Digital Twin Backend
+# Target: Python 3.13 (3.14 too new, 3.11/3.12 also work)
+# Core
+fastapi==0.115.0
+uvicorn[standard]==0.32.0
+pydantic[email]==2.9.2
+pydantic-settings==2.5.2
+python-multipart==0.0.12
+# email-validator is required for pydantic's EmailStr type (pulled by [email] extra above)
+
+# Database
+# Note: sqlalchemy[asyncio] pulls in greenlet (required for async engine to work)
+sqlalchemy[asyncio]==2.0.35
+alembic==1.13.3
+asyncpg==0.30.0
+psycopg==3.2.3
+pgvector==0.3.5
+
+# Cache / queue
+redis==5.1.1
+celery==5.4.0
+
+# Telegram
+python-telegram-bot==21.6
+aiohttp==3.10.10
+
+# AI / ML clients
+httpx==0.27.2
+ollama==0.4.4
+
+# Local ASR
+# NOTE: faster-whisper 1.2.1+ has av>=13.1.0 support, which has Windows wheels for Python 3.13
+# av is pulled in as a faster-whisper dep; pin it explicitly so pip doesn't grab an old version
+av>=13.1.0
+faster-whisper==1.2.1
+
+# MiniMax TTS (direct HTTP API — see app/services/voice_out.py)
+
+# Audio processing
+pydub==0.25.1
+soundfile==0.12.1
+librosa==0.10.2
+
+# Auth
+python-jose[cryptography]==3.3.0
+bcrypt==4.2.0
+
+# Utilities
+python-dotenv==1.0.1
+tenacity==9.0.0
+structlog==24.4.0
+sentry-sdk==2.14.0
+
+# Dev / test
+pytest==8.3.3
+pytest-asyncio==0.24.0
+httpx==0.27.2
+ruff==0.7.2
