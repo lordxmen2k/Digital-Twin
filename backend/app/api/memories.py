@@ -55,6 +55,26 @@ class PruneResult(BaseModel):
     scanned: int
 
 
+class ConsolidationRequest(BaseModel):
+    batch_size: int = 30
+    confirm: bool = False  # User must explicitly confirm the apply step
+
+
+class ConsolidationPlanResponse(BaseModel):
+    """Preview of what consolidation would do, without actually doing it."""
+    merges: list[dict]
+    duplicates: list[dict]
+    unrelated_count: int
+    memories_analyzed: int
+
+
+class ConsolidationApplyResult(BaseModel):
+    new_memories_created: int
+    originals_archived: int
+    duplicates_archived: int
+    unrelated: int
+
+
 # ----- Endpoints -----
 
 @router.get("", response_model=MemoryListResponse)
@@ -247,3 +267,92 @@ async def forget_memory(
     await db.commit()
     logger.info("memory_forgotten", user_id=str(user.id), memory_id=str(memory_id))
     return {"ok": True}
+
+
+# ----- Consolidation -----
+
+@router.post("/consolidate/preview", response_model=ConsolidationPlanResponse)
+async def preview_consolidation(
+    req: ConsolidationRequest,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Preview what memory consolidation would do.
+
+    Pulls a batch of the user's most-recently-accessed active memories,
+    asks the LLM to plan merges, returns the plan WITHOUT applying it.
+    Use this before the destructive `consolidate/apply` endpoint.
+    """
+    from app.services.llm import OllamaClient
+    from app.services.memory_consolidation import (
+        MemoryConsolidator,
+        fetch_memories_for_consolidation,
+        format_plan_for_display,
+    )
+
+    memories = await fetch_memories_for_consolidation(
+        db, user.id, batch_size=req.batch_size, skip_pinned=True
+    )
+    if len(memories) < 2:
+        return ConsolidationPlanResponse(
+            merges=[], duplicates=[], unrelated_count=len(memories), memories_analyzed=len(memories)
+        )
+
+    consolidator = MemoryConsolidator(llm=OllamaClient())
+    plan = await consolidator.plan(memories)
+
+    memories_by_id = {str(m.id): m for m in memories}
+    display = format_plan_for_display(plan, memories_by_id)
+    return ConsolidationPlanResponse(
+        merges=display["merges"],
+        duplicates=display["duplicates"],
+        unrelated_count=display["unrelated_count"],
+        memories_analyzed=len(memories),
+    )
+
+
+@router.post("/consolidate/apply", response_model=ConsolidationApplyResult)
+async def apply_consolidation(
+    req: ConsolidationRequest,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run memory consolidation: create merged memories, archive originals.
+
+    Requires explicit `confirm=true` so this never runs by accident.
+    ALWAYS preview first via `consolidate/preview` to see what will change.
+    """
+    if not req.confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Must set confirm=true to apply consolidation. Use /consolidate/preview first.",
+        )
+
+    from app.services.llm import OllamaClient
+    from app.services.memory_consolidation import (
+        MemoryConsolidator,
+        fetch_memories_for_consolidation,
+    )
+
+    memories = await fetch_memories_for_consolidation(
+        db, user.id, batch_size=req.batch_size, skip_pinned=True
+    )
+    if len(memories) < 2:
+        return ConsolidationApplyResult(
+            new_memories_created=0,
+            originals_archived=0,
+            duplicates_archived=0,
+            unrelated=len(memories),
+        )
+
+    consolidator = MemoryConsolidator(llm=OllamaClient())
+    plan = await consolidator.plan(memories)
+    memories_by_id = {str(m.id): m for m in memories}
+    result = await consolidator.apply(db, user.id, memories_by_id, plan)
+
+    return ConsolidationApplyResult(
+        new_memories_created=result.new_memories_created,
+        originals_archived=result.originals_archived,
+        duplicates_archived=result.duplicates_archived,
+        unrelated=result.unrelated,
+    )
