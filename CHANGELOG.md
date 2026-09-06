@@ -4,6 +4,97 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] - 2026-09-07 — Smarter learning loop
+
+The v1.0.x twin learned you passively. v1.2 makes the learning loop
+**active, self-cleaning, and auditable**. Four improvements that work
+together to make the twin's memory sharper and more honest.
+
+### Added
+- **Auto-prune stale memories** (`app/services/memory.py:prune_stale`):
+  Memories that haven't been accessed in N days AND aren't pinned get
+  auto-archived. Pinned memories are protected. Brand-new memories
+  (under N days old) are protected regardless. The default threshold
+  is 90 days, configurable in the UI.
+- **Memory consolidation** (`app/services/memory_consolidation.py`):
+  Periodic LLM-driven job that finds groups of related memories and
+  merges them into one cleaner memory. Originals are archived (so
+  the merge is reversible). Conservative defaults: when the LLM is
+  uncertain, memories are marked as "unrelated" rather than risk a
+  bad merge.
+- **Persona drift detection** (`/api/settings/persona/learning-history`):
+  The twin's system prompt is regenerated every time you rate a reply
+  with "not me" and explain why. v1.2 surfaces that drift as a
+  collapsible timeline on `/settings/persona` so you can review
+  every change and revert it.
+- **Episodic memory** with **date-decay scoring**:
+  - New columns: `is_episodic`, `event_date`, `decay_rate`
+  - Two new migration files: `20260907_0001` (archive columns),
+    `20260907_0002` (episodic columns)
+  - The LLM now distinguishes "timeless facts" (semantic) from
+    "dated events" (episodic) when extracting memories from
+    conversation. "User has a dog" → semantic. "User went to the
+    beach today" → episodic with event_date=today and decay_rate=1.0
+  - `MemoryService.recall()` now applies date-decay: episodic
+    memories lose ranking weight over time using
+    `decay = 0.5 ^ (days_since_event × decay_rate / 30.0)`. A 6-month-
+    old "I went to Paris" no longer outranks yesterday's "I went
+    to the gym."
+  - Users can toggle any memory between semantic and episodic in
+    the UI (`/settings/memories`), with prompts for event_date and
+    decay_rate when going episodic.
+
+### New API endpoints
+- `GET /api/memories?include_archived=true` — see forgotten memories
+- `POST /api/memories/{id}/pin` + `/unpin` — protect from auto-prune
+- `POST /api/memories/{id}/restore` — bring an archived memory back
+- `GET /api/memories/prune/preview?days=90` — dry run
+- `POST /api/memories/prune { days, confirm: true }` — actually run
+- `POST /api/memories/consolidate/preview` — see what would merge
+- `POST /api/memories/consolidate/apply { confirm: true }` — actually run
+- `POST /api/memories/{id}/toggle-episodic` — flip semantic↔episodic
+- `GET /api/settings/persona/learning-history` — drift timeline
+- `POST /api/settings/persona/learning-history/{index}/revert` — undo a drift event
+
+### New UI
+- **`/settings/memories`**: full rewrite with episodic badges, per-row
+  pin/calendar/trash buttons, and a "Memory cleanup" section at the
+  bottom with Auto-prune + Consolidate controls.
+- **`/settings/persona`**: new "Persona drift" section showing the
+  timeline of feedback-driven changes with the user_text, twin_text,
+  feedback, and JSON patch that was applied. Each entry has a
+  "Revert this change" button.
+- **api-client.ts**: new `apiPost`, `apiPatch`, `apiDelete` helpers
+  for cleaner POST/PATCH/DELETE calls from the UI.
+
+### New tests
+- `tests/test_memory_prune.py`: 6 unit tests for the prune logic
+  (pin protection, grace period, frequent access, recent access)
+- `tests/test_memory_consolidation.py`: 6 unit tests for the
+  consolidation JSON parsing (valid JSON, code fences, invalid JSON,
+  LLM errors, short-circuit, format_plan_for_display)
+- `tests/test_episodic_memory.py`: 8 unit tests for the date-decay
+  math (no decay for semantic, half-life behavior, monotonic
+  decrease, default/fast/slow decay rate behavior)
+
+### Migrations
+- `20260907_0001_memory_archive_columns`: adds `archived_at`,
+  `archived_reason` to `memories`
+- `20260907_0002_episodic_memory`: adds `is_episodic`, `event_date`,
+  `decay_rate` to `memories`
+
+### Backwards-compat
+- All v1.1.0 features still work unchanged
+- Existing memories default to `is_episodic=False` (semantic) and
+  `decay_rate=0.0` (no decay) — so nothing about their recall
+  behavior changes unless the LLM creates new episodic ones
+- New endpoints are additive (no breaking changes to existing ones)
+
+### Parked
+- Voice style mirroring (#4 from the original plan) — moved to v1.3+
+- Full persona time-travel (rewind to any historical state) — v1.3
+- Auto-prune as a cron job (currently manual via UI) — v1.3
+
 ## [1.1.0] - 2026-09-06 — Image features
 
 Adds image generation (text-to-image) and image understanding (vision)
