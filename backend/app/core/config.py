@@ -78,6 +78,20 @@ class Settings(BaseSettings):
     minimax_f0_tolerance_hz: float = 15.0
     minimax_tts_cache_dir: Path = Path("./.cache/tts")
 
+    # ── MiniMax image generation (v1.1+) ──
+    # Image generation endpoint. Same key as TTS.
+    minimax_image_gen_url: str = "https://api.minimax.io/v1/image_generation"
+    minimax_image_model: str = "image-01"  # The only MiniMax image model currently
+    minimax_image_storage_dir: Path = Path("./data/generated_images")
+    # Maximum image generations per user per day (anti-spam)
+    image_gen_daily_limit: int = 20
+    # Maximum image understanding calls per user per day (vision is cheap, no real limit needed)
+    image_understand_daily_limit: int = 100
+
+    # ── MiniMax image understanding / vision (v1.1+) ──
+    minimax_vlm_url: str = "https://api.minimax.io/v1/coding_plan/vlm"
+    minimax_vlm_model: str = "MiniMax-VL-01"  # Or "MiniMax-M3" for M3 series
+
     # Curated voice list (the reliable ones from the audit)
     curated_voices: list[dict] = Field(
         default_factory=lambda: [

@@ -58,12 +58,18 @@ Just send a voice message. I'll reply with a voice message. That's the whole poi
 /memory — see what I remember about you
 /stats — how much I've learned
 /settings — quick personality adjustments
+/image `<description>` — ask me to generate a picture (or just say "send me a pic of...")
 /upgrade — go Pro (unlimited messages, more voices, web search)
+
+*Images*
+🖼 *Send me a photo* — I'll describe what I see and react to it
+🖼 *Ask for a picture* — I'll generate one and send it back ("send me a picture of the beach")
 
 *Tips*
 • Long-press a voice message to save it
 • Reply "not me" to any of my messages if I get something wrong — I'll learn
 • Use /voice to try a different voice for a day, or make it permanent
+• Image generation takes 5-15s, vision takes 2-5s
 
 Have fun. I'm listening. 🎧"""
 
@@ -131,9 +137,11 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("stats", self._cmd_stats))
         self._app.add_handler(CommandHandler("settings", self._cmd_settings))
         self._app.add_handler(CommandHandler("upgrade", self._cmd_upgrade))
+        self._app.add_handler(CommandHandler("image", self._cmd_image))
         # Voice and text messages
         self._app.add_handler(MessageHandler(filters.VOICE, self._on_voice))
         self._app.add_handler(MessageHandler(filters.AUDIO, self._on_voice))
+        self._app.add_handler(MessageHandler(filters.PHOTO, self._on_photo))
         self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_text))
         # Callback queries (button presses)
         self._app.add_handler(CallbackQueryHandler(self._on_callback))
@@ -158,6 +166,16 @@ class TelegramBot:
         """Send a voice message reply. Telegram accepts MP3/OGG Opus."""
         await update.effective_chat.send_voice(
             voice=io.BytesIO(audio_bytes), caption=caption, parse_mode=ParseMode.MARKDOWN
+        )
+
+    async def _send_photo_reply(
+        self, update: Update, image_bytes: bytes, caption: str | None = None
+    ) -> None:
+        """Send a generated image as a Telegram photo (compressed automatically)."""
+        await update.effective_chat.send_photo(
+            photo=io.BytesIO(image_bytes),
+            caption=caption,
+            parse_mode=ParseMode.MARKDOWN,
         )
 
     # ------------------------------------------------------------------
@@ -426,10 +444,154 @@ class TelegramBot:
                 await update.effective_chat.send_message("Something went wrong. Try again.")
                 return
 
+        # If the reply includes a generated image, send it as a photo
+        if reply.generated_image and reply.generated_image.image_bytes:
+            await self._send_photo_reply(
+                update,
+                reply.generated_image.image_bytes,
+                caption=f"_{reply.text}_" if len(reply.text) < 200 else reply.text[:200],
+            )
+            return
+
         try:
             await self._send_voice_reply(update, reply.audio, caption=f"_{reply.text}_" if len(reply.text) < 100 else None)
         except Exception:
             await update.effective_chat.send_message(reply.text)
+
+    async def _on_photo(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Photo handler — analyze the image, reply with text/voice AND quote the description.
+
+        User flow:
+            1. User sends a photo (optionally with a caption)
+            2. We download the largest version
+            3. We send it to MiniMax VLM for understanding
+            4. We feed the description into the twin's context
+            5. We reply with a text message describing what the twin saw
+            6. (Optional future: voice reply for the photo reaction)
+        """
+        user_tg = update.effective_user
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            if not user or not user.onboarding_completed:
+                await update.effective_chat.send_message("Please complete onboarding first.")
+                return
+
+        # Telegram sends photos in multiple sizes. Take the largest.
+        photos = update.message.photo
+        if not photos:
+            return
+        largest = photos[-1]  # Last is largest
+
+        try:
+            tg_file = await context.bot.get_file(largest.file_id)
+            image_bytes = bytes(await tg_file.download_as_bytearray())
+        except Exception as e:
+            logger.error("photo_download_failed", error=str(e))
+            await update.effective_chat.send_message("Couldn't download your photo. Try again?")
+            return
+
+        caption = update.message.caption or ""
+        await self._send_typing(update)
+        await update.effective_chat.send_action("typing")  # Different action — text not voice
+
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            try:
+                reply = await self.twin.process_turn(
+                    db=db,
+                    user=user,
+                    user_text=caption or "What do you see?",
+                    user_audio_duration_s=None,
+                    is_voice=False,
+                    user_image_bytes=image_bytes,
+                    user_image_mime="image/jpeg",
+                )
+            except Exception as e:
+                logger.error("twin_process_turn_photo_failed", error=str(e))
+                await update.effective_chat.send_message(
+                    "I couldn't process that photo. Try sending it again?"
+                )
+                return
+
+        # Reply with a TEXT message (not voice) for photo reactions — natural fit
+        # and avoids TTS cost. Voice mode is opt-in via /voice (future).
+        try:
+            await update.effective_chat.send_message(reply.text)
+        except Exception as e:
+            logger.error("photo_reply_text_failed", error=str(e))
+            # Last resort fallback
+            await update.effective_chat.send_message(
+                "I saw the photo but couldn't reply. Try again?"
+            )
+
+    async def _cmd_image(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Explicit image generation command: /image <description>
+
+        Example: /image a sunset over the ocean
+        """
+        user_tg = update.effective_user
+        # Get the description from the command args
+        description = " ".join(context.args) if context.args else ""
+        if not description:
+            await update.effective_chat.send_message(
+                "🎨 *Image generation*\n\n"
+                "Usage: `/image <what to draw>`\n\n"
+                "Examples:\n"
+                "• `/image a sunset over the ocean`\n"
+                "• `/image a coffee shop on a rainy day`\n"
+                "• `/image a corgi wearing a tiny hat`\n\n"
+                "Or just say \"send me a picture of...\" in a regular message.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+            return
+
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            if not user or not user.onboarding_completed:
+                await update.effective_chat.send_message("Please complete onboarding first.")
+                return
+
+        # Show we're working (image gen takes 5-15s)
+        await update.effective_chat.send_action("upload_photo")
+
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            try:
+                reply = await self.twin.process_turn(
+                    db=db,
+                    user=user,
+                    user_text=description,
+                    user_audio_duration_s=None,
+                    is_voice=False,
+                )
+            except Exception as e:
+                logger.error("twin_process_turn_image_cmd_failed", error=str(e))
+                await update.effective_chat.send_message(
+                    "Image generation failed. Try again in a moment?"
+                )
+                return
+
+        if not reply.generated_image:
+            await update.effective_chat.send_message(
+                "Sorry, I couldn't generate an image right now. Try a different description?"
+            )
+            return
+
+        # Send the generated image
+        try:
+            await self._send_photo_reply(
+                update,
+                reply.generated_image.image_bytes,
+                caption=(
+                    f"🎨 _{description}_\n\n"
+                    f"_{reply.generated_image.aspect_ratio} · {reply.generated_image.duration_ms}ms_"
+                ),
+            )
+        except Exception as e:
+            logger.error("image_send_failed", error=str(e))
+            await update.effective_chat.send_message(
+                "I generated the image but couldn't send it. Try again?"
+            )
 
     # ------------------------------------------------------------------
     # Callback queries (button presses)

@@ -195,6 +195,7 @@ async def test_settings_endpoints_require_auth(client):
         "/api/settings/voice",
         "/api/memories",
         "/api/conversations",
+        "/api/images",
     ]:
         r = await client.get(path)
         assert r.status_code == 401, f"{path} should require auth, got {r.status_code}"
@@ -442,6 +443,20 @@ async def test_conversations_list_empty_for_new_user(client, fresh_user_email):
     data = r.json()
     assert data["total"] == 0
     assert data["conversations"] == []
+
+
+@pytest.mark.asyncio
+async def test_images_list_empty_for_new_user(client, fresh_user_email):
+    """A new user with no image generations should have zero images."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/images")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 0
+    assert data["images"] == []
 
 
 @pytest.mark.asyncio

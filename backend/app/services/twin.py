@@ -1,29 +1,34 @@
-"""Main twin orchestrator: ties together persona, memory, LLM, TTS, ASR, search.
+"""Main twin orchestrator: ties together persona, memory, LLM, TTS, ASR, search, image.
 
 This is the core brain of the product. When the user sends a voice message:
 
 1. Transcribe the audio (faster-whisper)
 2. Optionally run web search if the message looks like a current-events question
-3. Recall relevant memories
-4. Build the LLM context: system prompt + memories + search results + history
-5. Generate the twin's text reply
-6. Synthesize the reply to audio (MiniMax TTS with F0 matching)
-7. Return the audio bytes + text
-8. Async: extract new memories from the turn, persist
+3. Optionally analyze an attached image (MiniMax VLM)
+4. Recall relevant memories
+5. Build the LLM context: system prompt + memories + search results + history
+6. Generate the twin's text reply
+7. Optionally generate an image if the user asked for one (MiniMax image-01)
+8. Synthesize the reply to audio (MiniMax TTS with F0 matching)
+9. Return the audio bytes + text + optional generated image
+10. Async: extract new memories from the turn, persist
 """
 from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Literal
 
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models import Conversation, Turn, Twin, User
+from app.db.models import Conversation, GeneratedImage, Turn, Twin, User
+from app.services.image_gen import ImageGenService, GeneratedImage as GenImgResult
+from app.services.image_understand import ImageUnderstandService, ImageUnderstanding
 from app.services.llm import OllamaClient
 from app.services.memory import MemoryService
 from app.services.persona import PersonaService
@@ -43,6 +48,23 @@ SEARCH_TRIGGERS = [
     r"\b(search|google|look up|find out)\b",
 ]
 
+# Heuristics to detect "generate an image" requests
+# These are explicit user requests — the LLM also has the option to decide, but
+# we use this as a fast-path to avoid an LLM call when the intent is obvious.
+IMAGE_GEN_TRIGGERS = [
+    r"\b(send me (a|an|the)? (pic|picture|photo|image|selfie))\b",
+    r"\b(show me (a|an|the)? (pic|picture|photo|image))\b",
+    r"\b(generate|create|draw|paint) (me )?(a|an|the)?\s*(pic|picture|photo|image|drawing|illustration|one)\b",
+    # "draw/paint/make me a X" (where X is anything visual — sunset, cat, etc.)
+    r"\b(draw|paint) (me )?(a|an|the)?\s+\w+",
+    r"\b(make|create) (me )?(a|an|the)?\s+(photo|picture|selfie|portrait|drawing|illustration|sketch)\b",
+    r"\b(can i see (a|an|the)? (pic|picture|photo|image))\b",
+    r"\b(what do you look like|how do you look|send a photo of yourself)\b",
+    r"\b(send (a|me) (pic|picture|photo|image|selfie))\b",
+    # /image command (note: no \b before / because it's non-word)
+    r"^/image\b|\s/image\b",
+]
+
 
 @dataclass
 class TwinReply:
@@ -52,6 +74,10 @@ class TwinReply:
     turn_id: uuid.UUID
     memories_used: list[str]
     web_search_used: bool
+    # v1.1+ — image features
+    generated_image: GenImgResult | None = None  # If we generated an image for this turn
+    image_description: str | None = None  # If the user sent an image we analyzed
+    user_image_bytes: bytes | None = None  # The user's attached image (for re-sending)
 
 
 class TwinService:
@@ -64,12 +90,16 @@ class TwinService:
         memory: MemoryService,
         persona: PersonaService,
         search: SearchService,
+        image_gen: ImageGenService | None = None,
+        image_understand: ImageUnderstandService | None = None,
     ):
         self.llm = llm
         self.tts = tts
         self.memory = memory
         self.persona = persona
         self.search = search
+        self.image_gen = image_gen
+        self.image_understand = image_understand
         self.settings = get_settings()
 
     async def get_or_create_conversation(
@@ -121,8 +151,19 @@ class TwinService:
         user_text: str,
         user_audio_duration_s: float | None = None,
         is_voice: bool = True,
+        # v1.1+ image features
+        user_image_bytes: bytes | None = None,
+        user_image_mime: str = "image/jpeg",
     ) -> TwinReply:
-        """The main entry point. Process one user message and return a reply."""
+        """The main entry point. Process one user message and return a reply.
+
+        Args:
+            user_text: What the user said (already transcribed if voice).
+            user_audio_duration_s: If voice, how long the audio was.
+            is_voice: Whether this came in as a voice message.
+            user_image_bytes: Optional attached image (from Telegram photo).
+            user_image_mime: MIME type of the attached image.
+        """
         # Get twin
         twin_stmt = select(Twin).where(Twin.user_id == user.id)
         twin = (await db.execute(twin_stmt)).scalar_one_or_none()
@@ -135,14 +176,48 @@ class TwinService:
         # Build context
         system_prompt = twin.persona_prompt or "You are a friendly AI companion."
 
+        # ── v1.1: If user sent an image, analyze it first ──
+        image_description: str | None = None
+        if user_image_bytes and self.image_understand:
+            try:
+                understanding = await self.image_understand.understand(
+                    image_bytes=user_image_bytes,
+                    prompt=(
+                        "You are looking at a photo your friend just sent you. "
+                        "Describe what you see in a natural, conversational way — "
+                        "as if you're reacting to it in the moment. Mention the "
+                        "subject, the setting, the mood, anything notable. "
+                        "Be specific but not robotic. 2-4 sentences max."
+                    ),
+                    mime_type=user_image_mime,
+                )
+                image_description = understanding.description
+                logger.info(
+                    "user_image_understood",
+                    user_id=str(user.id),
+                    desc_len=len(image_description),
+                )
+            except Exception as e:
+                logger.warning("user_image_understand_failed", error=str(e))
+                image_description = None
+
+        # If we understood an image, prepend the description to the user_text
+        # so the LLM has the context.
+        effective_user_text = user_text
+        if image_description:
+            effective_user_text = (
+                f"[Image content: {image_description}]\n\n"
+                f"User message about the image: {user_text or '(no text — just the image)'}"
+            )
+
         # Recall relevant memories
-        memory_context = await self.memory.get_relevant_context(db, user.id, user_text)
+        memory_context = await self.memory.get_relevant_context(db, user.id, effective_user_text)
 
         # Web search if needed
         search_context = ""
         web_search_used = False
-        if self._needs_search(user_text):
-            search_context = await self.search.search_summary(user_text, max_results=3)
+        if self._needs_search(effective_user_text):
+            search_context = await self.search.search_summary(effective_user_text, max_results=3)
             web_search_used = bool(search_context)
 
         # Build full system prompt with context
@@ -159,7 +234,7 @@ class TwinService:
         for turn in history:
             messages.append({"role": "user", "content": turn.user_text})
             messages.append({"role": "assistant", "content": turn.twin_text})
-        messages.append({"role": "user", "content": user_text})
+        messages.append({"role": "user", "content": effective_user_text})
 
         # Generate reply
         logger.info(
@@ -168,6 +243,7 @@ class TwinService:
             n_history=len(history),
             has_memories=bool(memory_context),
             has_search=web_search_used,
+            has_image=bool(image_description),
         )
         twin_text = await self.llm.chat(
             messages=messages,
@@ -175,6 +251,45 @@ class TwinService:
             temperature=0.8,  # Conversational, a bit of variety
             max_tokens=200,  # Voice messages should be concise
         )
+
+        # ── v1.1: If user asked for an image, generate it ──
+        generated_image: GenImgResult | None = None
+        if self.image_gen and self._wants_image(user_text):
+            try:
+                # Have the LLM write a more detailed image prompt for MiniMax
+                # based on the user's request and the conversation context.
+                image_prompt = await self._build_image_prompt(
+                    user_request=user_text,
+                    context=f"User said: {user_text}\nTwin replied: {twin_text}",
+                )
+                # Determine aspect ratio: portrait for selfie/portrait requests,
+                # landscape for "view"/"scene", square for everything else.
+                aspect = self._pick_aspect_ratio(user_text)
+
+                generated_image = await self.image_gen.generate(
+                    prompt=image_prompt,
+                    aspect_ratio=aspect,
+                )
+                # Persist to DB
+                img_row = GeneratedImage(
+                    user_id=user.id,
+                    prompt=image_prompt,
+                    user_request=user_text,
+                    aspect_ratio=generated_image.aspect_ratio,
+                    size=generated_image.size,
+                    file_path=str(generated_image.saved_path) if generated_image.saved_path else "",
+                    generation_duration_ms=generated_image.duration_ms,
+                )
+                db.add(img_row)
+                logger.info(
+                    "image_generated",
+                    user_id=str(user.id),
+                    duration_ms=generated_image.duration_ms,
+                    aspect=aspect,
+                )
+            except Exception as e:
+                logger.warning("image_gen_failed_in_turn", error=str(e))
+                generated_image = None
 
         # Synthesize to audio
         audio = await self.tts.synthesize(
@@ -196,7 +311,7 @@ class TwinService:
         await db.flush()  # Get the turn.id for memory references
 
         # Embed the turn for semantic search
-        turn.embedding = await self.llm.embed(f"User: {user_text}\nTwin: {twin_text}")
+        turn.embedding = await self.llm.embed(f"User: {effective_user_text}\nTwin: {twin_text}")
 
         # Update conversation
         conversation.message_count += 1
@@ -205,6 +320,8 @@ class TwinService:
                 "user": user_text,
                 "twin": twin_text,
                 "at": datetime.now(timezone.utc).isoformat(),
+                "had_image": bool(user_image_bytes),
+                "image_description": image_description,
             }
         ]
 
@@ -218,7 +335,7 @@ class TwinService:
         await self._extract_and_store_memories(db, user, turn, twin_text)
 
         # Build memory reference list (for logging)
-        memory_ids = [str(m.id) for m, _ in await self.memory.recall(db, user.id, user_text)]
+        memory_ids = [str(m.id) for m, _ in await self.memory.recall(db, user.id, effective_user_text)]
 
         return TwinReply(
             text=twin_text,
@@ -227,6 +344,9 @@ class TwinService:
             turn_id=turn.id,
             memories_used=memory_ids,
             web_search_used=web_search_used,
+            generated_image=generated_image,
+            image_description=image_description,
+            user_image_bytes=user_image_bytes,
         )
 
     async def _extract_and_store_memories(
@@ -281,6 +401,93 @@ class TwinService:
         """Quick heuristic: does this message need web search?"""
         text_lower = text.lower()
         return any(re.search(pattern, text_lower) for pattern in SEARCH_TRIGGERS)
+
+    def _wants_image(self, text: str) -> bool:
+        """Quick heuristic: is the user asking us to generate an image?
+
+        Catches obvious cases like "send me a pic" without burning an LLM
+        call. For ambiguous cases, the LLM might still decide to call
+        image_gen — that's a v1.2 feature (proper tool calling).
+        """
+        text_lower = text.lower().strip()
+        if not text_lower:
+            return False
+        return any(re.search(pattern, text_lower) for pattern in IMAGE_GEN_TRIGGERS)
+
+    def _pick_aspect_ratio(self, text: str) -> str:
+        """Pick the right aspect ratio based on what the user is asking for."""
+        text_lower = text.lower()
+        # Portrait / selfie / me
+        if re.search(r"\b(selfie|portrait|me|myself|headshot|my face)\b", text_lower):
+            return "3:4"  # Slightly taller than square, good for portraits
+        # Wide / landscape / view / scene
+        if re.search(r"\b(view|scene|landscape|panorama|skyline|beach|mountain|forest|city)\b", text_lower):
+            return "16:9"  # Wide
+        # Vertical / story
+        if re.search(r"\b(story|stories|vertical|tall)\b", text_lower):
+            return "9:16"
+        # Default
+        return "1:1"
+
+    async def _build_image_prompt(self, user_request: str, context: str) -> str:
+        """Use the LLM to rewrite a user's casual request into a detailed
+        image generation prompt. Falls back to the raw request if LLM fails.
+
+        Example:
+            user: "send me a pic of the beach"
+            → "A photorealistic wide shot of a tropical beach at golden hour,
+              turquoise water, soft white sand, a few palm trees casting long
+              shadows, no people, cinematic lighting, 4k, shallow depth of
+              field"
+        """
+        try:
+            detailed = await self.llm.generate(
+                prompt=(
+                    "You are an expert image prompt engineer. Rewrite the user's "
+                    "request into a single detailed image generation prompt for "
+                    "an AI image model. Follow these rules:\n"
+                    "1. Be specific about subject, setting, lighting, style, mood\n"
+                    "2. Mention composition (wide shot, close-up, portrait, etc.)\n"
+                    "3. Specify photorealistic style unless they say otherwise\n"
+                    "4. Output ONLY the prompt text, no preamble, no quotes\n"
+                    "5. Keep it under 80 words\n"
+                    "6. If the request is ambiguous, pick a reasonable interpretation\n"
+                    "7. NEVER include text like 'no text' or 'without text' unless the user asked\n"
+                    "8. NEVER include 'as an AI' or meta-references\n\n"
+                    f"Context: {context}\n\n"
+                    f"User request: {user_request}\n\n"
+                    "Image prompt:"
+                ),
+                temperature=0.7,
+                max_tokens=150,
+            )
+            return detailed.strip().strip('"').strip("'") or user_request
+        except Exception as e:
+            logger.warning("image_prompt_build_failed", error=str(e))
+            return user_request
+
+    async def process_turn_with_image(
+        self,
+        db: AsyncSession,
+        user: User,
+        user_text: str,
+        user_image_bytes: bytes,
+        user_image_mime: str = "image/jpeg",
+    ) -> TwinReply:
+        """Convenience wrapper for image-in turns.
+
+        The main `process_turn` already accepts `user_image_bytes` — this is
+        just a clearer call site for bot handlers.
+        """
+        return await self.process_turn(
+            db=db,
+            user=user,
+            user_text=user_text,
+            user_audio_duration_s=None,
+            is_voice=False,
+            user_image_bytes=user_image_bytes,
+            user_image_mime=user_image_mime,
+        )
 
     async def rate_turn(
         self,

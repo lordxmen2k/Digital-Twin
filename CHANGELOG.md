@@ -4,6 +4,85 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.0] - 2026-09-06 — Image features
+
+Adds image generation (text-to-image) and image understanding (vision)
+to the twin. Same MiniMax API key as TTS, no extra local models, no
+extra VRAM.
+
+### Added
+- **Image generation** via MiniMax image-01 (`app/services/image_gen.py`):
+  Send a photo request to the bot ("send me a picture of the beach" or
+  `/image a sunset`) and the twin generates and sends back an image.
+  Aspect ratio auto-picked from request (portrait → 3:4, landscape → 16:9,
+  default 1:1). LLM rewrites your casual request into a detailed image
+  prompt for better results.
+- **Image understanding** via MiniMax-VL-01 (`app/services/image_understand.py`):
+  Send a photo to the bot. The VLM describes it in a natural,
+  conversational way, and the twin reacts in character with text
+  (no voice TTS for photo replies — keeps it snappy and free).
+- **`/image <description>` command**: explicit image generation. Useful
+  when you want a picture but the auto-trigger doesn't catch it.
+- **Image gallery** (`GET /api/images`, `GET /api/images/{id}/file`,
+  `DELETE /api/images/{id}`): every generated image is saved to
+  `data/generated_images/` and indexed in the new `generated_images`
+  table. Browse, re-download, or delete from the web UI.
+- **`GeneratedImage` model + migration** (`20260906_0001`): tracks prompt,
+  user request, aspect ratio, size, file path, generation duration,
+  optional reference image (for future I2I), and Telegram message ID.
+- **Image trigger detection** (regex heuristic in `twin.py`): catches
+  obvious image requests like "send me a pic" / "draw me a sunset" /
+  "/image a cat" without burning an LLM call. 12 true positives, 8 true
+  negatives verified offline.
+- **Smart aspect ratio picker** (`TwinService._pick_aspect_ratio`):
+  "selfie" → 3:4, "beach/scene/view" → 16:9, "story" → 9:16, else 1:1.
+- **LLM-powered prompt builder** (`TwinService._build_image_prompt`):
+  rewrites "send me a picture of the beach" into a 60-word image
+  prompt with subject, lighting, style, and composition. Falls back to
+  the raw request if the LLM call fails.
+- **Image service status** in `/api/services/status` and `/status` page:
+  reports "image_generation" and "image_understanding" health alongside
+  TTS.
+- **Smoke tests** for image services (`tests/test_image_services.py`):
+  13 unit tests covering prompt validation, aspect ratio validation,
+  API key checks, success paths (mocked), and trigger heuristics. All
+  run offline — no real API calls.
+
+### Changed
+- **`/help` text in bot** now documents the image features
+- **`TwinService` constructor** accepts optional `image_gen` and
+  `image_understand` services (backwards-compatible — if None, image
+  features gracefully degrade to "feature unavailable")
+- **`TwinReply` dataclass** now has `generated_image`, `image_description`,
+  and `user_image_bytes` fields (all optional)
+- **Bot text handler** now sends a photo reply if the turn included a
+  generated image (instead of voice)
+- **Bot photo handler** added — `_on_photo()` handles inbound images
+- **`start_dev.sh`** no changes — image services auto-initialize on
+  app startup, log a warning if API key is missing
+- **`.env.example`** documents new image env vars (all optional,
+  defaults work)
+
+### Cost
+- Image generation: ~$0.04 per image (1024x1024)
+- Image understanding: ~$0.01-0.03 per call
+- Daily limits: 20 image-gen, 100 vision (configurable)
+- Solo use (~5 images/day): ~$5-6/month added
+
+### Known limits
+- Generated images are NOT consistent across calls (MiniMax image-01
+  doesn't support character consistency yet — that's the I2I reference
+  feature, parked for v1.2)
+- Vision is cloud-only (MiniMax-VL-01) — no local fallback. If the
+  MiniMax API is down, photo messages get a "couldn't process" error
+- Generated images aren't auto-added to memory yet (parked for v1.2)
+
+### Backwards-compat
+- Existing users keep all their v1.0.0 data
+- New migration adds a single table (`generated_images`) — non-destructive
+- Bot can be deployed without `MINIMAX_API_KEY` configured for image
+  features; voice still works (the v1.0.0 TTS path)
+
 ## [1.0.0] - 2026-09-05 — MVP
 
 The first production-quality release. A user can install, run, complete

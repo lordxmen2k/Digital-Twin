@@ -47,6 +47,19 @@ async def lifespan(app: FastAPI):
     app.state.persona = PersonaService(app.state.llm)
     app.state.memory = MemoryService(app.state.llm)
 
+    # v1.1: Image services (gen + understanding). Optional — if MiniMax key
+    # is missing, they self-degrade and the bot will just say "image feature
+    # unavailable".
+    from app.services.image_gen import ImageGenService
+    from app.services.image_understand import ImageUnderstandService
+
+    app.state.image_gen = ImageGenService()
+    app.state.image_understand = ImageUnderstandService()
+    if not app.state.image_gen.api_key:
+        logger.warning("minimax_image_gen_disabled_no_api_key")
+    if not app.state.image_understand.api_key:
+        logger.warning("minimax_image_understand_disabled_no_api_key")
+
     # Health check
     if not await app.state.llm.health_check():
         logger.warning("ollama_health_check_failed_models_may_not_be_pulled")
@@ -62,6 +75,8 @@ async def lifespan(app: FastAPI):
         memory=app.state.memory,
         persona=app.state.persona,
         search=app.state.search,
+        image_gen=app.state.image_gen,
+        image_understand=app.state.image_understand,
     )
 
     # Start the Telegram bot (polling mode in dev, webhook in prod)
@@ -131,6 +146,7 @@ def create_app() -> FastAPI:
     # Mount routers
     from app.api.auth import router as auth_router
     from app.api.conversations import router as conversations_router
+    from app.api.images import router as images_router
     from app.api.me import router as me_router
     from app.api.memories import router as memories_router
     from app.api.onboarding import router as onboarding_router
@@ -143,6 +159,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_router, prefix="/api/settings", tags=["settings"])
     app.include_router(memories_router, prefix="/api/memories", tags=["memories"])
     app.include_router(conversations_router, prefix="/api/conversations", tags=["conversations"])
+    app.include_router(images_router, prefix="/api/images", tags=["images"])
     app.include_router(telegram_webhook_router, prefix="/api/telegram", tags=["telegram"])
 
     @app.get("/health")
@@ -154,10 +171,14 @@ def create_app() -> FastAPI:
         """Diagnostic: report health of all backend services."""
         llm_ok = await request.app.state.llm.health_check()
         search_ok = await request.app.state.search.health_check()
+        image_gen_ok = bool(request.app.state.image_gen.api_key)
+        image_understand_ok = bool(request.app.state.image_understand.api_key)
         return {
             "ollama": "ok" if llm_ok else "degraded",
             "searxng": "ok" if search_ok else "degraded",
             "tts": "ok (MiniMax API key configured)" if request.app.state.tts.api_key else "degraded (no API key)",
+            "image_generation": "ok" if image_gen_ok else "degraded (no API key)",
+            "image_understanding": "ok" if image_understand_ok else "degraded (no API key)",
             "whisper": "ok (lazy-loaded on first request)",
             "telegram_bot": "ok" if request.app.state.telegram_bot else "not started",
         }
