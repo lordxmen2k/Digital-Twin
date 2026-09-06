@@ -71,6 +71,31 @@ export async function api<T = any>(path: string, init?: RequestInit): Promise<T>
     );
   }
 
+  return handleResponse<T>(response);
+}
+
+// Convenience: POST with a JSON body
+export async function apiPost<T = any>(path: string, body: any): Promise<T> {
+  return api<T>(path, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+// Convenience: PATCH with a JSON body
+export async function apiPatch<T = any>(path: string, body: any): Promise<T> {
+  return api<T>(path, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+}
+
+// Convenience: DELETE
+export async function apiDelete<T = any>(path: string): Promise<T> {
+  return api<T>(path, { method: "DELETE" });
+}
+
+async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let detail: string | undefined;
     try {
