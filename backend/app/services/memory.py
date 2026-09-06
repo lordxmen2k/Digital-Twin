@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -193,7 +193,11 @@ class MemoryService:
         stmt = (
             update(Memory)
             .where(Memory.id == memory_id, Memory.user_id == user_id)
-            .values(is_deleted=True)
+            .values(
+                is_deleted=True,
+                archived_at=datetime.now(timezone.utc),
+                archived_reason="user_forgot",
+            )
         )
         result = await db.execute(stmt)
         await db.commit()
@@ -242,6 +246,108 @@ class MemoryService:
             .where(Memory.user_id == user_id, Memory.is_deleted == False)  # noqa: E712
             .order_by(Memory.created_at.desc())
             .limit(limit)
+        )
+        result = await db.execute(stmt)
+        return list(result.scalars().all())
+
+    async def prune_stale(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID | None = None,
+        days: int = 90,
+        min_access_count: int = 1,
+    ) -> dict:
+        """Auto-archive (soft-delete) memories that haven't been accessed in `days` days.
+
+        Memories are pruned if ALL of the following are true:
+        - Not pinned (user explicitly marked as important)
+        - Not already deleted
+        - access_count < min_access_count OR last_accessed_at is older than `days` days
+        - created_at is older than `days` days (so brand-new memories get a grace period)
+
+        If user_id is None, runs across all users.
+
+        Returns:
+            {"archived": int, "kept": int, "scanned": int}
+        """
+        from datetime import timedelta
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        logger.info("memory_prune_starting", user_id=str(user_id) if user_id else "all", days=days)
+
+        # Build the base query
+        where_clauses = [
+            Memory.is_deleted == False,  # noqa: E712
+            Memory.is_pinned == False,   # noqa: E712
+            Memory.created_at < cutoff,  # Grace period: never prune brand-new
+        ]
+        if user_id is not None:
+            where_clauses.append(Memory.user_id == user_id)
+
+        # Memories to archive: never accessed OR last accessed before cutoff
+        archive_stmt = (
+            update(Memory)
+            .where(*where_clauses)
+            .where(
+                (Memory.last_accessed_at.is_(None)) | (Memory.last_accessed_at < cutoff)
+            )
+            .where(Memory.access_count < min_access_count)
+            .values(
+                is_deleted=True,
+                archived_at=datetime.now(timezone.utc),
+                archived_reason="auto_prune",
+            )
+        )
+        result = await db.execute(archive_stmt)
+        archived = result.rowcount
+
+        # Count what was kept (active memories)
+        kept_stmt = (
+            select(func.count(Memory.id))
+            .where(Memory.is_deleted == False)  # noqa: E712
+        )
+        if user_id is not None:
+            kept_stmt = kept_stmt.where(Memory.user_id == user_id)
+        kept = (await db.execute(kept_stmt)).scalar() or 0
+
+        await db.commit()
+
+        logger.info(
+            "memory_prune_complete",
+            user_id=str(user_id) if user_id else "all",
+            archived=archived,
+            kept=kept,
+        )
+        return {"archived": archived, "kept": kept, "scanned": archived + kept}
+
+    async def get_prune_preview(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        days: int = 90,
+        min_access_count: int = 1,
+    ) -> list[Memory]:
+        """Return the memories that WOULD be pruned, without actually pruning.
+
+        Useful for a "preview before delete" UI before we run the actual archive.
+        """
+        from datetime import timedelta
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        stmt = (
+            select(Memory)
+            .where(
+                Memory.user_id == user_id,
+                Memory.is_deleted == False,  # noqa: E712
+                Memory.is_pinned == False,   # noqa: E712
+                Memory.created_at < cutoff,
+            )
+            .where(
+                (Memory.last_accessed_at.is_(None)) | (Memory.last_accessed_at < cutoff)
+            )
+            .where(Memory.access_count < min_access_count)
+            .order_by(Memory.created_at.asc())
+            .limit(100)  # Don't return huge lists
         )
         result = await db.execute(stmt)
         return list(result.scalars().all())

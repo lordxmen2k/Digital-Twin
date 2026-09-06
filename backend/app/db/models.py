@@ -209,6 +209,10 @@ class Memory(Base):
     # User control
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)  # User marked as important
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+    # v1.2: When the memory was archived (pruned or forgotten). NULL = still active.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # v1.2: Why was it archived? NULL = active; otherwise "user_forgot" | "auto_prune" | "consolidated"
+    archived_reason: Mapped[str | None] = mapped_column(String(50))
 
 
 class VoiceProfile(Base):
