@@ -68,6 +68,9 @@ async def lifespan(app: FastAPI):
 
     # Initialize twin service (depends on all the above)
     from app.services.twin import TwinService
+    from app.services.look import LookService
+
+    app.state.look = LookService()
 
     app.state.twin = TwinService(
         llm=app.state.llm,
@@ -77,6 +80,7 @@ async def lifespan(app: FastAPI):
         search=app.state.search,
         image_gen=app.state.image_gen,
         image_understand=app.state.image_understand,
+        look=app.state.look,
     )
 
     # Start the Telegram bot (polling mode in dev, webhook in prod)
@@ -161,6 +165,9 @@ def create_app() -> FastAPI:
     app.include_router(conversations_router, prefix="/api/conversations", tags=["conversations"])
     app.include_router(images_router, prefix="/api/images", tags=["images"])
     app.include_router(telegram_webhook_router, prefix="/api/telegram", tags=["telegram"])
+    # v2.1.0: look endpoints
+    from app.api.look import router as look_router
+    app.include_router(look_router)
 
     @app.get("/health")
     async def health():
@@ -180,10 +187,4 @@ def create_app() -> FastAPI:
             "image_generation": "ok" if image_gen_ok else "degraded (no API key)",
             "image_understanding": "ok" if image_understand_ok else "degraded (no API key)",
             "whisper": "ok (lazy-loaded on first request)",
-            "telegram_bot": "ok" if request.app.state.telegram_bot else "not started",
-        }
-
-    return app
-
-
-app = create_app()
+            "teleg
