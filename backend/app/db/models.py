@@ -114,6 +114,22 @@ class Twin(Base):
     # Memory summary
     memory_count: Mapped[int] = mapped_column(Integer, default=0)
 
+    # v2.1.0: Visual identity (look). The user picks a face/look that
+    # becomes the canonical reference for all future image generations.
+    # Generated, not uploaded (per ETHICS.md refusal 2.8). Null = the
+    # user has not picked a look yet; image gen proceeds without a
+    # reference (backward-compatible behavior from v1.2).
+    look_canonical_path: Mapped[str | None] = mapped_column(String(500))
+    # The prompt that generated the canonical image
+    look_style_prompt: Mapped[str | None] = mapped_column(Text)
+    # MiniMax generation seed for reproducibility
+    look_generation_seed: Mapped[int | None] = mapped_column(BigInteger)
+    # When the user picked this look
+    look_chosen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Prior looks, kept for a 30-day rollback window. List of file paths;
+    # the sidecar JSON at each path has the full prompt/seed/archived_at.
+    look_archived_paths: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
     # Relationships
     user: Mapped["User"] = relationship(back_populates="twin")
 
@@ -301,6 +317,43 @@ class GeneratedImage(Base):
     # Timing
     generation_duration_ms: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+    # Relationships
+    user: Mapped["User"] = relationship()
+
+
+class TwinLookAsset(Base):
+    """An image that was ever a candidate for the user's twin's look.
+
+    Every face image the user generated in the 4-candidate grid picker
+    is stored here, regardless of whether they chose it. This table is
+    the source of truth for:
+    - 30-day rollback (when the user regenerates, the old canonical is
+      marked archived_at = NOW(); a cleanup job deletes archived rows
+      older than 30 days)
+    - 5-per-day regeneration cap (count today's rows by user_id)
+    - Future analytics on what looks get picked
+    """
+
+    __tablename__ = "twin_look_assets"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    is_canonical: Mapped[bool] = mapped_column(Boolean, default=False)
+    file_path: Mapped[str] = mapped_column(String(500))
+    style_prompt: Mapped[str] = mapped_column(Text)
+    generation_seed: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # When the canonical status was revoked (regenerate, reset to default).
+    # NULL = still in the rollback window. After 30 days, the cleanup job
+    # deletes the row AND the file on disk.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # True iff the user clicked "Pick this one" in the 4-candidate grid.
+    # Used to compute the pick rate (analytics-only, never leaves the
+    # user's local machine).
+    chosen_from_grid: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Relationships
     user: Mapped["User"] = relationship()
