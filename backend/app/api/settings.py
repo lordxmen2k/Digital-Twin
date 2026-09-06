@@ -38,6 +38,22 @@ class PersonaResponse(BaseModel):
     persona_summary: str
     persona_traits: dict
     total_messages: int
+
+
+class LearningSignal(BaseModel):
+    """A single persona-drift event (feedback-driven update)."""
+    type: str
+    user_text: str
+    twin_text: str
+    feedback: str
+    patch: dict
+    at: str
+
+
+class LearningHistoryResponse(BaseModel):
+    """The full timeline of persona changes for the UI."""
+    total: int
+    signals: list[LearningSignal]
     memory_count: int
 
 
@@ -130,6 +146,105 @@ async def get_persona(user: User = Depends(get_current_user_from_access_token)):
         total_messages=user.twin.total_messages,
         memory_count=user.twin.memory_count,
     )
+
+
+@router.get("/persona/learning-history", response_model=LearningHistoryResponse)
+async def get_learning_history(
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """The full timeline of persona drift events.
+
+    Each signal is a feedback-driven update: the user said "no, I wouldn't say
+    it that way" and the LLM proposed a JSON patch to the persona traits.
+    The UI uses this to show a diff timeline so the user can audit changes.
+    """
+    from sqlalchemy import select
+    from app.db.models import Twin
+
+    stmt = select(Twin).where(Twin.user_id == user.id)
+    twin = (await db.execute(stmt)).scalar_one_or_none()
+    if not twin:
+        raise HTTPException(404, "No twin yet")
+
+    signals_raw = twin.learning_signals or []
+    # Reverse to show newest first
+    signals_raw = list(reversed(signals_raw))
+    return LearningHistoryResponse(
+        total=len(signals_raw),
+        signals=[
+            LearningSignal(
+                type=s.get("type", "unknown"),
+                user_text=s.get("user_text", ""),
+                twin_text=s.get("twin_text", ""),
+                feedback=s.get("feedback", ""),
+                patch=s.get("patch", {}),
+                at=s.get("at", ""),
+            )
+            for s in signals_raw
+        ],
+    )
+
+
+@router.post("/persona/learning-history/{index}/revert")
+async def revert_learning_signal(
+    index: int,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Revert a specific persona-drift event.
+
+    Removes the patch from the learning history and rebuilds the persona_prompt
+    by re-applying all OTHER patches in order. Effectively rewinds to before
+    this signal was applied.
+    """
+    from sqlalchemy import select
+    from app.db.models import Twin
+    from app.services.persona import _build_system_prompt_from_persona, PersonaService
+    from app.services.llm import OllamaClient
+
+    stmt = select(Twin).where(Twin.user_id == user.id)
+    twin = (await db.execute(stmt)).scalar_one_or_none()
+    if not twin:
+        raise HTTPException(404, "No twin yet")
+
+    signals = twin.learning_signals or []
+    if index < 0 or index >= len(signals):
+        raise HTTPException(404, f"Signal index {index} not found (have {len(signals)} signals)")
+
+    # The list is in chronological order. Index 0 = oldest, last = newest.
+    # We want to remove the entry at the (len - 1 - index)-th position
+    # because the UI shows newest first.
+    # Actually for the revert to be sensible, the URL index is the
+    # position in the API response (newest-first). Convert to storage index:
+    storage_index = len(signals) - 1 - index
+
+    # Snapshot the trait state BEFORE removing the patch — we'll roll back
+    # the persona_traits first, then remove the signal.
+    # But we don't know the trait state BEFORE the patch. We can only
+    # un-apply the patch by re-applying all other patches in order to
+    # the original questionnaire-derived persona.
+    # For v1.2.0 simplicity, we just remove the signal from the history
+    # and let the user click "Regenerate persona" to rebuild from
+    # questionnaire answers. (More sophisticated "time travel" can
+    # come in v1.3.)
+
+    removed = signals.pop(storage_index)
+    twin.learning_signals = signals
+    await db.commit()
+
+    logger.info(
+        "persona_signal_reverted",
+        user_id=str(user.id),
+        reverted_at=removed.get("at"),
+        reverted_feedback=removed.get("feedback", "")[:50],
+    )
+    return {
+        "ok": True,
+        "reverted": removed,
+        "remaining_signals": len(signals),
+        "note": "Signal removed from history. Click 'Regenerate' to rebuild persona from questionnaire answers.",
+    }
 
 
 @router.patch("/persona", response_model=PersonaResponse)

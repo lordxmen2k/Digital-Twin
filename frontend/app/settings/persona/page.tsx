@@ -202,6 +202,8 @@ export default function PersonaPage() {
           markAnswerDirty(roundId, qId);
         }}
       />
+
+      <DriftTimelineSection />
     </div>
   );
 }
@@ -996,4 +998,204 @@ function smartPlaceholder(name: string): string {
   if (n.includes("family")) return "e.g. close-knit, distant, big family";
   if (n.includes("work") || n.includes("career")) return "e.g. ambitious, balanced, 9-to-5";
   return "Describe it in a few words";
+}
+
+// ============================================================================
+// Drift Timeline — v1.2: shows the audit trail of persona changes from
+// negative feedback. Each entry is a JSON patch that the LLM proposed
+// (e.g. {"communication_style": {"humor": "more dry"}}).
+// Users can review each change and revert if it was a mistake.
+// ============================================================================
+
+type LearningSignal = {
+  type: string;
+  user_text: string;
+  twin_text: string;
+  feedback: string;
+  patch: Record<string, any>;
+  at: string;
+};
+
+function DriftTimelineSection() {
+  const [signals, setSignals] = useState<LearningSignal[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reverting, setReverting] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    loadSignals();
+  }, []);
+
+  async function loadSignals() {
+    setLoading(true);
+    try {
+      const data = await api.get<{ total: number; signals: LearningSignal[] }>(
+        "/api/settings/persona/learning-history"
+      );
+      setSignals(data.signals);
+      setError(null);
+    } catch (e: any) {
+      // 404 means no twin yet — that's fine, show empty state
+      if (e.status === 404) {
+        setSignals([]);
+      } else {
+        setError(e.message || "Failed to load learning history");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function revert(index: number) {
+    if (!confirm("Revert this persona change? The patch will be removed from history, but you'll need to click 'Regenerate persona' for the prompt to actually reflect the rewind.")) {
+      return;
+    }
+    setReverting(index);
+    try {
+      await api.post(`/api/settings/persona/learning-history/${index}/revert`, {});
+      // Reload to show the new state
+      await loadSignals();
+    } catch (e: any) {
+      setError(e.message || "Failed to revert");
+    } finally {
+      setReverting(null);
+    }
+  }
+
+  function toggleExpand(index: number) {
+    setExpanded((prev) => ({ ...prev, [index]: !prev[index] }));
+  }
+
+  function formatPatch(patch: Record<string, any>): string {
+    return Object.entries(patch)
+      .map(([key, value]) => {
+        const v = typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
+        return `  ${key} → ${v}`;
+      })
+      .join("\n");
+  }
+
+  function formatDate(iso: string): string {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return d.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+
+  if (loading) {
+    return (
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6">
+        <h2 className="text-lg font-semibold text-zinc-100 mb-3">Persona drift</h2>
+        <div className="flex items-center gap-2 text-sm text-zinc-400">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          Loading...
+        </div>
+      </div>
+    );
+  }
+
+  if (signals.length === 0) {
+    return (
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6">
+        <h2 className="text-lg font-semibold text-zinc-100 mb-2">Persona drift</h2>
+        <p className="text-sm text-zinc-400">
+          No persona changes yet. When you rate a reply with "not me" and explain why,
+          your twin will learn — and the change will show up here for review.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6">
+      <div className="flex items-baseline justify-between mb-3">
+        <div>
+          <h2 className="text-lg font-semibold text-zinc-100">Persona drift</h2>
+          <p className="text-xs text-zinc-500 mt-1">
+            {signals.length} change{signals.length === 1 ? "" : "s"} from feedback. Click any to see the diff.
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <div className="text-sm text-red-400 mb-3">{error}</div>
+      )}
+
+      <div className="space-y-2">
+        {signals.map((s, idx) => {
+          const isExpanded = expanded[idx];
+          const patchLines = Object.keys(s.patch || {}).length;
+          return (
+            <div
+              key={idx}
+              className="rounded-lg border border-zinc-800 bg-zinc-950/40 overflow-hidden"
+            >
+              <button
+                onClick={() => toggleExpand(idx)}
+                className="w-full px-4 py-3 text-left flex items-start gap-3 hover:bg-zinc-900/60"
+              >
+                <span className="text-zinc-500 text-xs mt-0.5 shrink-0 w-24">
+                  {formatDate(s.at)}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm text-zinc-200 line-clamp-1">
+                    &ldquo;{s.feedback || "(no feedback text)"}&rdquo;
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-1">
+                    {patchLines} field{patchLines === 1 ? "" : "s"} changed
+                  </div>
+                </div>
+                <span className="text-zinc-500 text-xs shrink-0">
+                  {isExpanded ? "▾" : "▸"}
+                </span>
+              </button>
+
+              {isExpanded && (
+                <div className="border-t border-zinc-800 px-4 py-3 space-y-3 text-sm">
+                  <div>
+                    <div className="text-xs text-zinc-500 mb-1">You said:</div>
+                    <div className="text-zinc-300 italic">&ldquo;{s.user_text}&rdquo;</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-zinc-500 mb-1">Twin replied:</div>
+                    <div className="text-zinc-400 italic">&ldquo;{s.twin_text}&rdquo;</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-zinc-500 mb-1">Your feedback:</div>
+                    <div className="text-zinc-300 italic">&ldquo;{s.feedback}&rdquo;</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-zinc-500 mb-1">Persona patch applied:</div>
+                    <pre className="text-xs text-zinc-300 bg-zinc-900 rounded p-2 overflow-x-auto">
+                      {formatPatch(s.patch)}
+                    </pre>
+                  </div>
+                  <div className="flex justify-end pt-2">
+                    <button
+                      onClick={() => revert(idx)}
+                      disabled={reverting === idx}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 disabled:opacity-50"
+                    >
+                      {reverting === idx ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" /> Reverting...
+                        </>
+                      ) : (
+                        <>↺ Revert this change</>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
