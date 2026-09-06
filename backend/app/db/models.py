@@ -317,6 +317,59 @@ class GeneratedImage(Base):
     # Timing
     generation_duration_ms: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    # v2.2.0: if this still is part of an assembled video, the
+    # twin_videos.id it belongs to. NULL = standalone image.
+    parent_video_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+
+    # Relationships
+    user: Mapped["User"] = relationship()
+
+
+class TwinVideo(Base):
+    """A short video clip assembled from generated stills + narration.
+
+    Each row represents one finished or in-progress video. The actual
+    MP4 lives on disk in `data/twin_videos/<user_id>/<video_id>.mp4`;
+    the DB row holds the metadata and the cross-references to the
+    still images that compose it.
+
+    Triggered by either:
+    - 'scheduled': the daily-story APScheduler job, fires at the
+      user's chosen time (default 08:00 local).
+    - 'on_demand': the user ran /video or POST /api/video/generate.
+
+    Status flow:
+    'generating' -> 'ready' on success, 'generating' -> 'failed' on
+    unrecoverable error. The user's gallery filters out 'generating'
+    and shows 'failed' rows with the error message inline.
+    """
+
+    __tablename__ = "twin_videos"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # What triggered this video
+    trigger: Mapped[str] = mapped_column(String(20))  # "scheduled" | "on_demand"
+    # The narration script (LLM-generated, then TTS'd)
+    narration_text: Mapped[str] = mapped_column(Text)
+    narration_audio_path: Mapped[str] = mapped_column(String(500))
+    # The final MP4 path (set when status='ready')
+    video_path: Mapped[str | None] = mapped_column(String(500))
+    duration_s: Mapped[float] = mapped_column(Float, default=0.0)
+    aspect_ratio: Mapped[str] = mapped_column(String(10), default="9:16")
+    file_size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    # GeneratedImage IDs in scene order. The order matters: still
+    # #0 plays first, still #1 second, etc.
+    still_image_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # Telegram delivery tracking (set after send_video succeeds)
+    telegram_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    # 'generating' | 'ready' | 'failed'
+    status: Mapped[str] = mapped_column(String(20), default="generating")
+    error: Mapped[str | None] = mapped_column(Text)
 
     # Relationships
     user: Mapped["User"] = relationship()
