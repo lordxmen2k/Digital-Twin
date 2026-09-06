@@ -40,6 +40,7 @@ from app.services.twin import TwinService
 from app.services.voice_out import TTSService
 from app.services.voice_in import get_transcriber
 from app.bot.look_handlers import cmd_look, on_look_callback
+from app.bot.video_handlers import cmd_video, cmd_videos, cmd_video_settings
 
 logger = structlog.get_logger(__name__)
 
@@ -57,6 +58,9 @@ Just send a voice message. I'll reply with a voice message. That's the whole poi
 /voice — change my voice (try different ones, set your favorite)
 /voices — hear samples of all available voices
 /look — set or change my visual look (v2.1)
+/video `<scene>` — make a short video of me (v2.2, needs /look first)
+/videos — see your recent videos (v2.2)
+/video_settings — daily story on/off (v2.2)
 /forget — forget the last thing I said (and the memory of it)
 /memory — see what I remember about you
 /stats — how much I've learned
@@ -145,6 +149,10 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("image", self._cmd_image))
         # v2.1.0: look command
         self._app.add_handler(CommandHandler("look", cmd_look))
+        # v2.2.0: video commands
+        self._app.add_handler(CommandHandler("video", cmd_video))
+        self._app.add_handler(CommandHandler("videos", cmd_videos))
+        self._app.add_handler(CommandHandler("video_settings", cmd_video_settings))
         # Voice and text messages
         self._app.add_handler(MessageHandler(filters.VOICE, self._on_voice))
         self._app.add_handler(MessageHandler(filters.AUDIO, self._on_voice))

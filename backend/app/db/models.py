@@ -130,6 +130,13 @@ class Twin(Base):
     # the sidecar JSON at each path has the full prompt/seed/archived_at.
     look_archived_paths: Mapped[list[str]] = mapped_column(JSONB, default=list)
 
+    # v2.2.0: Daily video story (opt-in, default off per ETHICS.md 2.10).
+    # The APScheduler in main.py polls these columns to decide when
+    # to build a video for the user.
+    video_daily_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    video_daily_time: Mapped[str] = mapped_column(String(5), default="08:00")
+    video_daily_timezone: Mapped[str] = mapped_column(String(50), default="UTC")
+
     # Relationships
     user: Mapped["User"] = relationship(back_populates="twin")
 

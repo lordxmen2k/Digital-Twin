@@ -57,6 +57,31 @@ def upgrade() -> None:
         WHERE parent_video_id IS NOT NULL
     """)
 
+    # ---- Add daily-video settings columns to twins ------------------
+    # video_daily_enabled: opt-in, default off (per ETHICS.md 2.10)
+    # video_daily_time: HH:MM 24h local, default '08:00'
+    # video_daily_timezone: IANA timezone name, default 'UTC' until
+    #   the user sets one. The scheduler uses this to compute
+    #   when to fire.
+    op.execute("""
+        ALTER TABLE twins
+        ADD COLUMN IF NOT EXISTS video_daily_enabled BOOLEAN NOT NULL DEFAULT FALSE
+    """)
+    op.execute("""
+        ALTER TABLE twins
+        ADD COLUMN IF NOT EXISTS video_daily_time VARCHAR(5) NOT NULL DEFAULT '08:00'
+    """)
+    op.execute("""
+        ALTER TABLE twins
+        ADD COLUMN IF NOT EXISTS video_daily_timezone VARCHAR(50) NOT NULL DEFAULT 'UTC'
+    """)
+    # Partial index for the scheduler scan
+    op.execute("""
+        CREATE INDEX IF NOT EXISTS ix_twins_daily_video_enabled
+        ON twins (user_id)
+        WHERE video_daily_enabled = TRUE
+    """)
+
     # ---- Create twin_videos ------------------------------------------
     op.execute("""
         CREATE TABLE IF NOT EXISTS twin_videos (
@@ -94,8 +119,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX IF EXISTS ix_twins_daily_video_enabled")
     op.execute("DROP INDEX IF EXISTS ix_twin_videos_status")
     op.execute("DROP INDEX IF EXISTS ix_twin_videos_user_created")
     op.execute("DROP TABLE IF EXISTS twin_videos")
+    op.execute("ALTER TABLE twins DROP COLUMN IF EXISTS video_daily_timezone")
+    op.execute("ALTER TABLE twins DROP COLUMN IF EXISTS video_daily_time")
+    op.execute("ALTER TABLE twins DROP COLUMN IF EXISTS video_daily_enabled")
     op.execute("DROP INDEX IF EXISTS ix_generated_images_parent_video")
     op.execute("ALTER TABLE generated_images DROP COLUMN IF EXISTS parent_video_id")
