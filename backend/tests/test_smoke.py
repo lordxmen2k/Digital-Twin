@@ -568,3 +568,127 @@ async def test_look_pick_rejects_unknown_asset_id(client, fresh_user_email):
         "asset_id": "00000000-0000-0000-0000-000000000000",
     })
     assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# v2.2.0 — Video smoke tests
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_video_settings_default(client, fresh_user_email):
+    """Default daily video settings: disabled, 08:00, UTC."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/video/settings")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["daily_enabled"] is False
+    assert data["daily_time"] == "08:00"
+    assert data["daily_timezone"] == "UTC"
+
+
+@pytest.mark.asyncio
+async def test_video_settings_toggle(client, fresh_user_email):
+    """Toggling daily_enabled persists."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.patch("/api/video/settings", json={
+        "daily_enabled": True,
+        "daily_time": "07:30",
+    })
+    assert r.status_code == 200
+    assert r.json()["daily_enabled"] is True
+    assert r.json()["daily_time"] == "07:30"
+
+
+@pytest.mark.asyncio
+async def test_video_settings_validates_time_format(client, fresh_user_email):
+    """Invalid time strings return 400."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.patch("/api/video/settings", json={
+        "daily_enabled": True,
+        "daily_time": "not-a-time",
+    })
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_video_settings_rejects_invalid_hours(client, fresh_user_email):
+    """Hours outside 0-23 should be rejected."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.patch("/api/video/settings", json={
+        "daily_enabled": True,
+        "daily_time": "25:00",
+    })
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_video_list_empty_for_new_user(client, fresh_user_email):
+    """New users have no videos yet."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/video/list")
+    assert r.status_code == 200
+    assert r.json() == []
+
+
+@pytest.mark.asyncio
+async def test_video_generate_rejects_short_scene(client, fresh_user_email):
+    """Scene descriptions under 3 chars should be rejected by validation."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/video/generate", json={
+        "scene": "ab",  # 2 chars
+        "n_stills": 4,
+    })
+    assert r.status_code == 422  # pydantic validation error
+
+
+@pytest.mark.asyncio
+async def test_video_generate_rejects_out_of_range_n_stills(client, fresh_user_email):
+    """n_stills outside 3-7 should be rejected."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/video/generate", json={
+        "scene": "at the beach",
+        "n_stills": 10,  # max is 7
+    })
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_video_get_nonexistent_returns_404(client, fresh_user_email):
+    """Looking up a video that doesn't exist returns 404."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/video/00000000-0000-0000-0000-000000000000")
+    assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_video_file_for_nonexistent_returns_404(client, fresh_user_email):
+    """Streaming a non-existent video returns 404."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/video/00000000-0000-0000-0000-000000000000/file")
+    assert r.status_code == 404

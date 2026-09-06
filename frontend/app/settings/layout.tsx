@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
-import { User, Brain, Mic, Database, MessageCircle, AlertCircle, Image as ImageIcon } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, AlertCircle, Image as ImageIcon, Video as VideoIcon } from "lucide-react";
 import { useAuth } from "../auth-context";
 
 const SECTIONS = [
@@ -11,6 +11,7 @@ const SECTIONS = [
   { href: "/settings/persona", label: "Persona", icon: Brain },
   { href: "/settings/voice", label: "Voice", icon: Mic },
   { href: "/settings/look", label: "Look", icon: ImageIcon },
+  { href: "/settings/video", label: "Video", icon: VideoIcon },
   { href: "/settings/memories", label: "Memories", icon: Database },
   { href: "/settings/conversations", label: "Conversations", icon: MessageCircle },
 ];

@@ -85,13 +85,64 @@ def _load_video_pure_logic():
     return fake
 
 
+def _load_scheduler_pure_logic():
+    """Load just the scheduler module so we can test _is_due."""
+    import types
+    # Scheduler imports a lot. Stub the same way.
+    for mod_name in [
+        "app", "app.core", "app.core.config", "app.db", "app.db.models",
+        "app.db.session", "app.services", "app.services.video",
+        "sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio",
+    ]:
+        sys.modules.setdefault(mod_name, types.ModuleType(mod_name))
+
+    # app.db.models stubs
+    class _U: pass
+    class _T: pass
+    class _TV: pass
+    sys.modules["app.db.models"].User = _U
+    sys.modules["app.db.models"].Twin = _T
+    sys.modules["app.db.models"].TwinVideo = _TV
+
+    # app.db.session
+    class _Sess:
+        pass
+    sys.modules["app.db.session"].AsyncSessionLocal = lambda: _Sess()
+
+    # app.services.video stubs
+    class _VS: pass
+    sys.modules["app.services.video"].VideoService = _VS
+    sys.modules["app.services.video"].VideoBuildError = type("E", (Exception,), {})
+    sys.modules["app.services.video"].get_video_service = lambda: _VS()
+    sys.modules["app.services.video"].is_ffmpeg_available = lambda: True
+    sys.modules["app.services.video"].DEFAULT_STILLS = 4
+
+    # sqlalchemy stubs
+    sqlalchemy_stub = sys.modules["sqlalchemy"]
+    sqlalchemy_stub.select = lambda *a, **k: None
+    sqlalchemy_stub.and_ = lambda *a, **k: None
+    sys.modules["sqlalchemy.ext.asyncio"].AsyncSession = type("AsyncSession", (), {})
+
+    # Exec the scheduler source
+    sched_path = Path(__file__).resolve().parent.parent / "app" / "services" / "scheduler.py"
+    src = sched_path.read_text()
+    fake = {}
+    exec(compile(src, str(sched_path), "exec"), fake)
+    return fake
+
+
 def main() -> int:
     test_path = Path(__file__).resolve().parent / "test_video_service.py"
     fake = _load_video_pure_logic()
+    sched_fake = _load_scheduler_pure_logic()
 
     video_mod = type(sys)("app.services.video")
     video_mod.__dict__.update({k: v for k, v in fake.items() if not k.startswith("__")})
     sys.modules["app.services.video"] = video_mod
+
+    sched_mod = type(sys)("app.services.scheduler")
+    sched_mod.__dict__.update({k: v for k, v in sched_fake.items() if not k.startswith("__")})
+    sys.modules["app.services.scheduler"] = sched_mod
 
     spec = importlib.util.spec_from_file_location("test_video_service", test_path)
     mod = importlib.util.module_from_spec(spec)

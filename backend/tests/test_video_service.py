@@ -218,3 +218,87 @@ def test_default_dirs_exist_or_can_be_created():
     assert isinstance(DEFAULT_NARRATION_STORAGE_DIR, str)
     assert "/" in DEFAULT_VIDEO_STORAGE_DIR
     assert "/" in DEFAULT_NARRATION_STORAGE_DIR
+
+
+# ---------------------------------------------------------------------------
+# Scheduler pure-logic surface (the _is_due function)
+# ---------------------------------------------------------------------------
+def test_is_due_within_window():
+    """If now_local is exactly at the target time, _is_due returns True."""
+    # We test via a Twin-like object that mimics the attrs _is_due reads.
+    from datetime import datetime, timezone, time
+    from zoneinfo import ZoneInfo
+    from app.services.scheduler import _is_due
+
+    class TwinLike:
+        video_daily_time = "08:00"
+        video_daily_timezone = "UTC"
+
+    # 08:00:00 UTC is within [07:59:00, 08:00:30] -> True
+    now_utc = datetime(2026, 9, 8, 8, 0, 0, tzinfo=timezone.utc)
+    assert _is_due(TwinLike(), now_utc) is True
+
+
+def test_is_due_outside_window():
+    """If now_local is well outside the window, _is_due returns False."""
+    from datetime import datetime, timezone
+    from app.services.scheduler import _is_due
+
+    class TwinLike:
+        video_daily_time = "08:00"
+        video_daily_timezone = "UTC"
+
+    # 12:00:00 UTC is way outside the 08:00 window
+    now_utc = datetime(2026, 9, 8, 12, 0, 0, tzinfo=timezone.utc)
+    assert _is_due(TwinLike(), now_utc) is False
+
+
+def test_is_due_invalid_timezone_falls_back_to_utc():
+    """Invalid tz names should not crash — they fall back to UTC."""
+    from datetime import datetime, timezone
+    from app.services.scheduler import _is_due
+
+    class TwinLike:
+        video_daily_time = "08:00"
+        video_daily_timezone = "Not/A/Real/Zone"
+
+    # The fallback is UTC, so 08:00 UTC should still be "due"
+    now_utc = datetime(2026, 9, 8, 8, 0, 0, tzinfo=timezone.utc)
+    assert _is_due(TwinLike(), now_utc) is True
+
+
+def test_is_due_invalid_time_falls_back_to_false():
+    """Invalid time strings should not crash — they return False (skip)."""
+    from datetime import datetime, timezone
+    from app.services.scheduler import _is_due
+
+    class TwinLike:
+        video_daily_time = "not-a-time"
+        video_daily_timezone = "UTC"
+
+    now_utc = datetime(2026, 9, 8, 8, 0, 0, tzinfo=timezone.utc)
+    assert _is_due(TwinLike(), now_utc) is False
+
+
+def test_is_due_respects_timezone_offset():
+    """A user in a different timezone should be 'due' at their local 8am,
+    not the server's UTC 8am."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from app.services.scheduler import _is_due
+
+    class TwinLikeNY:
+        video_daily_time = "08:00"
+        video_daily_timezone = "America/New_York"
+
+    # 13:00 UTC = 09:00 EDT. User wants 08:00 NY. Outside window.
+    now_utc = datetime(2026, 9, 8, 13, 0, 0, tzinfo=timezone.utc)
+    assert _is_due(TwinLikeNY(), now_utc) is False
+
+    # 12:30 UTC = 08:30 EDT. User wants 08:00 NY. Outside window.
+    now_utc2 = datetime(2026, 9, 8, 12, 30, 0, tzinfo=timezone.utc)
+    assert _is_due(TwinLikeNY(), now_utc2) is False
+
+    # 12:00 UTC = 08:00 EDT. Within window.
+    now_utc3 = datetime(2026, 9, 8, 12, 0, 0, tzinfo=timezone.utc)
+    assert _is_due(TwinLikeNY(), now_utc3) is True
