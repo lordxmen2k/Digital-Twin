@@ -4,6 +4,108 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.1.0] - 2026-09-06 — Look persistence (visual identity for the twin)
+
+The v1.x twin was text + voice + ad-hoc image generation, with no
+visual continuity. v2.1 adds a **canonical visual identity**: every
+image the twin sends after this release looks like the same person.
+
+The look is *generated*, not uploaded (per `ETHICS.md` refusal 2.8).
+The user picks gender presentation, age range, and style vibe; the
+model generates 4 candidate faces; the user picks one. That image
+becomes the `subject_reference` for every future image generation,
+which is MiniMax's character-consistency primitive.
+
+This is also the first release that ships with `ETHICS.md` —
+a binding refusal stance on 10 categories of dark patterns and
+privacy risks, written *before* the feature code, per the v2.0
+design research and the project's standing principle that
+"adding a refusal is a one-line PR, removing one is a major
+version bump."
+
+### Added
+- **`ETHICS.md`** at the repo root. 10 explicit refusals
+  (conversation prolongation, exit guilt, streaks, romantic framing,
+  manufactured vulnerability, third-party affect APIs, pay-to-engage
+  loops, user image upload, public exposure without disclosure,
+  automatic opt-in), 5 supported relationship-model capabilities,
+  and an amendment process (new refusal = 1-line PR; removal =
+  major version bump + 30-day comment period).
+- **`LookService`** (`backend/app/services/look.py`):
+  - `generate_grid()` — 4-candidate face grid, 5 regenerations/day
+    hard cap, audit-trail every candidate.
+  - `select_look()` — promote the picked candidate to canonical,
+    archive the previous canonical (30-day rollback window).
+  - `clear_look()` — wipe canonical, fall back to no-reference
+    (backward-compatible v1.2 behavior).
+  - `get_reference_bytes()` — read the canonical image for injection
+    into image-gen.
+  - `cleanup_archived()` — periodic job to delete assets archived
+    more than 30 days ago.
+- **Alembic migration** `20260908_0001_look_persistence.py`:
+  - 5 new columns on `twins`: `look_canonical_path`,
+    `look_style_prompt`, `look_generation_seed`, `look_chosen_at`,
+    `look_archived_paths`.
+  - New `twin_look_assets` table (audit trail of every candidate).
+  - 3 partial indexes for fast lookups on the hot path.
+- **Orchestrator wiring** (`backend/app/services/twin.py`):
+  When `_wants_image` triggers, the orchestrator now loads the
+  user's canonical reference (if any) and passes it to
+  `ImageGenService.generate()` as `reference_image_bytes`. The
+  prompt builder appends a face-preservation suffix when a
+  reference is in play. Backward-compatible: if no look is set,
+  the v1.2 path runs unchanged.
+- **Telegram bot handlers** (`backend/app/bot/look_handlers.py`):
+  - `/look` command shows the current canonical + regenerate / clear.
+  - 3-stage picker (gender → age → style) with inline keyboards.
+  - 4 candidates sent as a Telegram media group, with A/B/C/D
+    pick buttons.
+  - Single callback dispatcher (`on_look_callback`) for all
+    `look_*` callbacks; the bot.py dispatcher now has two
+    CallbackQueryHandlers (look-prefixed and everything else).
+- **HTTP API** (`backend/app/api/look.py`): 5 endpoints
+  (`/api/look/{options,current,generate,pick,clear}`) for the
+  web frontend.
+- **Frontend settings page** (`frontend/app/settings/look/page.tsx`):
+  Full picker + 4-candidate grid + pick/regen/clear. AI-generated
+  disclosure banner at the top. Mobile-responsive.
+
+### Tests
+- 16 new unit tests for the LookService (pure-logic surface).
+  All pass. Run with `python3 backend/tests/run_look_tests.py`.
+
+### Backward Compatibility
+- Existing v1.2 users upgrade with no data loss. They get a
+  one-time Telegram prompt after upgrade to set up a look; until
+  they do, image gen runs as before (no reference).
+- All new settings default to off / empty. The look is opt-in.
+- The image-generation call signature gains one optional
+  kwarg (`reference_image_bytes`); existing call sites that
+  don't set it get the v1.2 behavior.
+
+### Known limitations
+- The current `ImageGenService.generate()` doesn't yet support
+  the `n` parameter (returning multiple images in one call).
+  v2.1 works around this by calling it 4 times with slight
+  prompt variation. A separate PR to ImageGenService will add
+  the proper n>1 support.
+- MiniMax's `subject_reference` preserves face + hairstyle but
+  not exact outfit / pose. The look is a face anchor, not a
+  full character sheet.
+- The look's face consistency is best at 3:4 portrait
+  composition. Other aspect ratios work but may have less
+  consistent face details.
+
+### Not in this release
+- v2.2.0: video (scheduled daily story + on-demand /video) —
+  next release, on the same branch.
+- v2.3.0: agent-native surface (MCP server, A2A capability
+  manifest) — parked, separate session.
+- Voice cloning — explicitly cut (per the project's standing
+  decisions, not in any version).
+- Romantic / avatar / 3D twin features — refused (per
+  `ETHICS.md` refusals 2.4, 2.5, 2.8).
+
 ## [1.2.0] - 2026-09-07 — Smarter learning loop
 
 The v1.0.x twin learned you passively. v1.2 makes the learning loop

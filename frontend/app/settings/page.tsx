@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth, api } from "../api-client";
-import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2 } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -27,12 +27,18 @@ type Voice = {
   current_voice_name: string;
 };
 
+type Look = {
+  has_look: boolean;
+  style_prompt?: string | null;
+};
+
 export default function SettingsOverview() {
   const { user, loading: authLoading, logout } = useAuth();
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [persona, setPersona] = useState<Persona | null>(null);
   const [voice, setVoice] = useState<Voice | null>(null);
+  const [look, setLook] = useState<Look | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -45,12 +51,14 @@ export default function SettingsOverview() {
 
     (async () => {
       try {
-        const [p, vo] = await Promise.allSettled([
+        const [p, vo, lk] = await Promise.allSettled([
           api<Profile>("/api/settings/profile"),
           api<Voice>("/api/settings/voice"),
+          api<Look>("/api/look/current"),
         ]);
         if (p.status === "fulfilled") setProfile(p.value);
         if (vo.status === "fulfilled") setVoice(vo.value);
+        if (lk.status === "fulfilled") setLook(lk.value);
         if (user.has_twin) {
           try {
             const pe = await api<Persona>("/api/settings/persona");
@@ -127,6 +135,13 @@ export default function SettingsOverview() {
               value={voice?.current_voice_name || "—"}
               hint="Tap to change"
               href="/settings/voice"
+            />
+            <StatusCard
+              icon={ImageIcon}
+              label="Look"
+              value={look?.has_look ? "Set" : "Not set"}
+              hint={look?.has_look ? "Tap to change" : "Pick a face for your twin"}
+              href="/settings/look"
             />
             <StatusCard
               icon={MessageCircle}
