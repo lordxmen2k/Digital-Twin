@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth, api } from "../api-client";
-import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -32,6 +32,11 @@ type Look = {
   style_prompt?: string | null;
 };
 
+type VideoSettings = {
+  daily_enabled: boolean;
+  daily_time: string;
+};
+
 export default function SettingsOverview() {
   const { user, loading: authLoading, logout } = useAuth();
   const router = useRouter();
@@ -39,6 +44,7 @@ export default function SettingsOverview() {
   const [persona, setPersona] = useState<Persona | null>(null);
   const [voice, setVoice] = useState<Voice | null>(null);
   const [look, setLook] = useState<Look | null>(null);
+  const [video, setVideo] = useState<VideoSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -51,14 +57,16 @@ export default function SettingsOverview() {
 
     (async () => {
       try {
-        const [p, vo, lk] = await Promise.allSettled([
+        const [p, vo, lk, vd] = await Promise.allSettled([
           api<Profile>("/api/settings/profile"),
           api<Voice>("/api/settings/voice"),
           api<Look>("/api/look/current"),
+          api<VideoSettings>("/api/video/settings"),
         ]);
         if (p.status === "fulfilled") setProfile(p.value);
         if (vo.status === "fulfilled") setVoice(vo.value);
         if (lk.status === "fulfilled") setLook(lk.value);
+        if (vd.status === "fulfilled") setVideo(vd.value);
         if (user.has_twin) {
           try {
             const pe = await api<Persona>("/api/settings/persona");
@@ -142,6 +150,13 @@ export default function SettingsOverview() {
               value={look?.has_look ? "Set" : "Not set"}
               hint={look?.has_look ? "Tap to change" : "Pick a face for your twin"}
               href="/settings/look"
+            />
+            <StatusCard
+              icon={VideoIcon}
+              label="Video"
+              value={video?.daily_enabled ? "Daily on" : "Off"}
+              hint={video?.daily_enabled ? `Daily at ${video.daily_time}` : "Make videos on demand"}
+              href="/settings/video"
             />
             <StatusCard
               icon={MessageCircle}

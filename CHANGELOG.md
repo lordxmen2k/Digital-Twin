@@ -4,6 +4,110 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.2.0] - 2026-09-06 — Video (AI-influencer slideshow clips)
+
+v2.1 gave the twin a face. v2.2 gives her a vlog.
+
+The twin can now produce short MP4 clips (10-30s) — a sequence of
+3-7 look-consistent stills, stitched with crossfades and Ken Burns
+zoom-pan, with a voiceover narration laid on top. Two trigger paths:
+
+- **Daily story** — opt-in, fires at the user's chosen time
+  (default 08:00 local). Built from the user's recent conversation
+  topics so the story feels tied to the actual relationship.
+- **On-demand** — `/video <scene>` in Telegram, or the
+  `POST /api/video/generate` endpoint.
+
+No generative video model, no GPU required. Pure ffmpeg pipeline.
+This is the slideshow tier; talking-head / image-to-video is
+parked to v2.3+ as a known upgrade.
+
+### Added
+- **`VideoService`** (`backend/app/services/video.py`):
+  - `build_video()` — full pipeline: stills + TTS narration +
+    ffmpeg assembly + DB persistence. Failure-tolerant: partial
+    stills OK, missing narration degrades to silent video.
+  - `generate_narration()` — LLM-driven script generation. The
+    'scheduled' trigger seeds from the last 3 conversation topics;
+    'on_demand' uses the user's scene description.
+  - `is_ffmpeg_available()` — cached PATH check; if missing, the
+    API returns 503 with a clear install-ffmpeg message.
+  - ffmpeg assembly: per-still Ken Burns zoom-pan (`zoompan`
+    filter), chain `xfade` crossfades, mix narration audio
+    + optional ambient music, output H.264 + AAC MP4 with
+    `+faststart` flag.
+- **Daily video scheduler** (`backend/app/services/scheduler.py`):
+  - Polls every 60s; 90s due window.
+  - Uses Python `zoneinfo` for tz math; no APScheduler needed
+    in-process for v1.
+  - Skips users without a look.
+  - Skips users who already got a story today (UTC day).
+  - Singleton `get_scheduler()`; start/stop wired into
+    `main.py` lifespan.
+- **HTTP API** (`backend/app/api/video.py`): 6 endpoints
+  (`/api/video/{generate,list,settings,{id},{id}/file}`)
+  for the web frontend.
+- **Telegram bot** (`backend/app/bot/video_handlers.py`):
+  - `/video <scene>` — build + send MP4 via `sendVideo`.
+  - `/videos` — list last 5.
+  - `/video_settings` — show daily toggle, link to web.
+  - `/video` requires a look first (sends user to `/look` if not).
+- **Frontend settings page** (`frontend/app/settings/video/page.tsx`):
+  - Daily story toggle + time picker.
+  - "Set a look first" nudge if no look.
+  - Recent videos gallery (last 30) with status icons.
+  - Download button per ready video.
+  - AI-generated disclosure banner.
+- **Migration** `20260908_0002_video.py`:
+  - 3 new columns on `twins`: `video_daily_enabled`,
+    `video_daily_time`, `video_daily_timezone`.
+  - `parent_video_id` on `generated_images`.
+  - New `twin_videos` table with 2 indexes (user/created for
+    gallery, status for scheduler scan).
+  - Partial index on `twins.video_daily_enabled` for the
+    scheduler scan.
+
+### Tests
+- 22 new unit tests for the VideoService.
+- 5 new unit tests for the scheduler's `_is_due()` (within
+  window, outside, invalid tz fallback, invalid time fallback,
+  timezone offset).
+- 9 new smoke tests for the API endpoints.
+- **Total: 43 unit tests + 14 new smoke tests passing.**
+
+### Backward Compatibility
+- Existing v2.1.0 users upgrade with no data loss.
+- The daily video feature is **off by default** per `ETHICS.md`
+  refusal 2.10. The user has to explicitly opt in.
+- The `/video` command requires a look; users without a look
+  are pointed at `/look` first.
+- If ffmpeg is not installed, the video endpoints return 503
+  with a clear install-ffmpeg message. The rest of the app
+  is unaffected.
+
+### Known limitations
+- ffmpeg is required on the host machine. If you run the
+  backend in a container, install ffmpeg in the Dockerfile.
+- Title-card text ("AI-generated · your twin") is rendered
+  as a caption, not burned into the video itself. A future
+  release will use ffmpeg's `drawtext` filter to render it
+  as a real opening frame (requires shipping a font file).
+- Music is opt-in and reads from `data/music/ambient_loop.mp3`
+  (not shipped in this release). Drop a royalty-free loop
+  at that path to enable.
+- The scheduler is in-process; if the backend restarts mid-window,
+  the next tick catches up. If the backend is down for >24h,
+  the user simply doesn't get that day's story (no missed-fire
+  backfill, per the project's "no dark patterns" stance).
+
+### Not in this release
+- v2.3.0: agent-native surface (MCP server, A2A capability
+  manifest) — parked, separate session.
+- Talking-head / image-to-video models — parked, GPU cost
+  not justified at this scale.
+- Video reply to user-sent videos — we don't accept incoming
+  video in v2.2.0. Only send.
+
 ## [2.1.0] - 2026-09-06 — Look persistence (visual identity for the twin)
 
 The v1.x twin was text + voice + ad-hoc image generation, with no
