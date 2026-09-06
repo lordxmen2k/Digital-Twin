@@ -495,3 +495,76 @@ async def test_settings_pages_for_user_with_twin(client, fresh_user_email):
     r = await client.get("/api/settings/voice")
     assert r.status_code == 200
     assert r.json()["current_voice_id"] == "English_Trustworth_Man"
+
+
+# ---------------------------------------------------------------------------
+# v2.1.0 — Look smoke tests
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_look_options_public(client):
+    """The /api/look/options endpoint is public (no auth required) so
+    the onboarding wizard can fetch the picker values pre-signup."""
+    r = await client.get("/api/look/options")
+    assert r.status_code == 200
+    data = r.json()
+    assert "gender_presentations" in data
+    assert "age_ranges" in data
+    assert "style_vibes" in data
+    assert data["regen_daily_cap"] == 5
+    assert len(data["gender_presentations"]) >= 2
+    assert len(data["age_ranges"]) >= 3
+    assert len(data["style_vibes"]) >= 4
+
+
+@pytest.mark.asyncio
+async def test_look_current_empty_for_new_user(client, fresh_user_email):
+    """A new user with no look picked should get has_look=false."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/look/current")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["has_look"] is False
+    assert data["image_base64"] is None
+
+
+@pytest.mark.asyncio
+async def test_look_generate_rejects_invalid_attributes(client, fresh_user_email):
+    """Invalid pick attributes should return 400, not 500."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/look/generate", json={
+        "gender_presentation": "invalid_option",
+        "age_range": "25-34",
+        "style_vibe": "casual and warm",
+    })
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_look_clear_idempotent_for_new_user(client, fresh_user_email):
+    """Clearing a non-existent look should succeed (no-op)."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/look/clear")
+    assert r.status_code == 200
+    assert r.json()["cleared"] is True
+
+
+@pytest.mark.asyncio
+async def test_look_pick_rejects_unknown_asset_id(client, fresh_user_email):
+    """Picking a non-existent asset_id should return 404, not 500."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/look/pick", json={
+        "asset_id": "00000000-0000-0000-0000-000000000000",
+    })
+    assert r.status_code == 404

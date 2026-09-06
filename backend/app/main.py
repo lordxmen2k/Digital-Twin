@@ -187,4 +187,10 @@ def create_app() -> FastAPI:
             "image_generation": "ok" if image_gen_ok else "degraded (no API key)",
             "image_understanding": "ok" if image_understand_ok else "degraded (no API key)",
             "whisper": "ok (lazy-loaded on first request)",
-            "teleg
+            "telegram_bot": "ok" if request.app.state.telegram_bot else "not started",
+        }
+
+    return app
+
+
+app = create_app()
