@@ -275,7 +275,11 @@ Output ONLY the JSON object, nothing else."""
         """After a conversation turn, extract new memories about the user.
 
         Returns a list of memory dicts (not yet persisted; caller decides).
+        Each dict has: content, category, confidence, and (for events)
+        is_episodic + event_date + decay_rate.
         """
+        from datetime import datetime, timezone
+
         prompt = f"""Extract NEW facts/preferences/opinions about the user from this conversation turn.
 
 # User said:
@@ -288,20 +292,35 @@ Output ONLY the JSON object, nothing else."""
 - content: the fact (e.g. "User's dog is named Max", "User hates cilantro")
 - category: one of: fact, preference, opinion, story, person, decision, event
 - confidence: 0-1 (1=explicit, 0.5=implied)
+- is_episodic: true if this is a DATED EVENT (e.g. "I went to the beach today",
+  "Last weekend I tried that new restaurant", "Yesterday I met Pat for coffee").
+  Set to FALSE for timeless facts ("I have a dog named Max", "I hate cilantro").
+  Only set true if a date or time reference is clearly present.
+- event_date: ISO 8601 date if is_episodic is true (e.g. "2026-09-06" for
+  "today", "2026-09-04" for "the day before yesterday"). NULL otherwise.
+  Use today's date ({datetime.now(timezone.utc).strftime('%Y-%m-%d')}) for
+  "today" / "just now" / "this morning". Calculate "yesterday" accordingly.
+- decay_rate: 0.0-2.0 if is_episodic, 0.0 otherwise.
+  0.5 = memory loses half its weight over 60 days
+  1.0 = loses half every 30 days (default for "happened recently" type events)
+  2.0 = loses half every 15 days (for very transient stuff like "I'm tired today")
+  0.0 = no decay (for semantic facts)
 
 # Rules:
 - Only extract things that are clearly about the user themselves
-- Skip small talk and one-off remarks
+- Skip small talk and one-off remarks unless they are genuinely memorable
 - Don't repeat things that would already be obvious
 - Aim for 0-3 memories per turn; only extract if there's something genuinely new
+- When in doubt about episodic vs semantic, default to semantic (is_episodic=false)
 
-Output ONLY a JSON array. Example: [{{"content": "...", "category": "preference", "confidence": 0.9}}]
+Output ONLY a JSON array. Example:
+[{{"content": "User has a dog named Max", "category": "fact", "confidence": 0.95, "is_episodic": false, "event_date": null, "decay_rate": 0.0}}]
 If nothing is worth remembering, output: []"""
 
         raw = await self.llm.chat(
             messages=[{"role": "user", "content": prompt}],
             temperature=0.3,
-            max_tokens=500,
+            max_tokens=700,  # Slightly higher to fit the extra fields
         )
 
         raw = raw.strip()
@@ -318,6 +337,20 @@ If nothing is worth remembering, output: []"""
         except json.JSONDecodeError:
             logger.warning("memory_extraction_parse_failed", raw=raw[:200])
             memories = []
+
+        # Sanity-check each memory's episodic fields
+        for m in memories:
+            m.setdefault("is_episodic", False)
+            m.setdefault("event_date", None)
+            m.setdefault("decay_rate", 0.0)
+            if not m["is_episodic"]:
+                m["event_date"] = None
+                m["decay_rate"] = 0.0
+            # Clamp decay_rate to a sane range
+            try:
+                m["decay_rate"] = max(0.0, min(2.0, float(m["decay_rate"])))
+            except (TypeError, ValueError):
+                m["decay_rate"] = 1.0 if m["is_episodic"] else 0.0
 
         return memories
 

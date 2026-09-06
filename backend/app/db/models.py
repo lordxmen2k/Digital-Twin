@@ -214,6 +214,15 @@ class Memory(Base):
     # v1.2: Why was it archived? NULL = active; otherwise "user_forgot" | "auto_prune" | "consolidated"
     archived_reason: Mapped[str | None] = mapped_column(String(50))
 
+    # v1.2: Episodic vs semantic memory
+    # semantic: timeless fact (e.g. "User has a dog named Max") — full weight forever
+    # episodic: dated event (e.g. "On 2026-09-06 user went to the beach") — weight decays over time
+    is_episodic: Mapped[bool] = mapped_column(Boolean, default=False)
+    # When the event happened (NULL = unknown). For semantic memories, leave NULL.
+    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    # How fast the memory decays. 0.0 = no decay (semantic), 1.0 = lose half its weight in 30 days
+    decay_rate: Mapped[float] = mapped_column(Float, default=0.0)
+
 
 class VoiceProfile(Base):
     """A saved voice configuration the user can switch between."""

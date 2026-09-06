@@ -30,11 +30,22 @@ class MemoryResponse(BaseModel):
     last_accessed_at: str | None
     access_count: int
     is_pinned: bool
+    # v1.2 episodic memory fields
+    is_episodic: bool = False
+    event_date: str | None = None
+    decay_rate: float = 0.0
 
 
 class MemoryListResponse(BaseModel):
     total: int
     memories: list[MemoryResponse]
+
+
+class ToggleEpisodicRequest(BaseModel):
+    """Convert a memory between semantic and episodic."""
+    is_episodic: bool
+    event_date: str | None = None  # Required if is_episodic=True, must be ISO 8601
+    decay_rate: float = 1.0  # Used if is_episodic=True (0.5 = slow, 1.0 = default, 2.0 = fast)
 
 
 class PrunePreviewResponse(BaseModel):
@@ -118,6 +129,9 @@ async def list_memories(
                 last_accessed_at=m.last_accessed_at.isoformat() if m.last_accessed_at else None,
                 access_count=m.access_count,
                 is_pinned=m.is_pinned,
+                is_episodic=m.is_episodic,
+                event_date=m.event_date.isoformat() if m.event_date else None,
+                decay_rate=m.decay_rate,
             )
             for m in memories
         ],
@@ -160,6 +174,75 @@ async def unpin_memory(
     if result.rowcount == 0:
         raise HTTPException(404, "Memory not found")
     return {"ok": True, "is_pinned": False}
+
+
+@router.post("/{memory_id}/toggle-episodic")
+async def toggle_episodic(
+    memory_id: uuid.UUID,
+    req: ToggleEpisodicRequest,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Convert a memory between semantic (timeless) and episodic (dated event).
+
+    - is_episodic=true + event_date: the memory becomes dated and will
+      lose ranking weight over time
+    - is_episodic=false: revert to timeless (no decay)
+
+    Use this when the LLM misclassifies a memory (e.g. it marked a
+    timeless fact as an event, or missed that something you said is
+    really a one-off event worth dating).
+    """
+    from datetime import datetime
+
+    if req.is_episodic and not req.event_date:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="event_date is required when toggling is_episodic=true (use ISO 8601, e.g. '2026-09-06')",
+        )
+
+    event_date = None
+    if req.event_date:
+        try:
+            event_date = datetime.fromisoformat(req.event_date.replace("Z", "+00:00"))
+        except (ValueError, TypeError) as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid event_date format: {e}. Use ISO 8601 like '2026-09-06' or '2026-09-06T14:30:00Z'",
+            )
+
+    decay = req.decay_rate if req.is_episodic else 0.0
+    if req.is_episodic and not (0.0 <= decay <= 2.0):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="decay_rate must be between 0.0 and 2.0",
+        )
+
+    stmt = (
+        update(Memory)
+        .where(Memory.id == memory_id, Memory.user_id == user.id)
+        .values(
+            is_episodic=req.is_episodic,
+            event_date=event_date,
+            decay_rate=decay,
+        )
+    )
+    result = await db.execute(stmt)
+    await db.commit()
+    if result.rowcount == 0:
+        raise HTTPException(404, "Memory not found")
+    logger.info(
+        "memory_episodic_toggled",
+        user_id=str(user.id),
+        memory_id=str(memory_id),
+        is_episodic=req.is_episodic,
+    )
+    return {
+        "ok": True,
+        "is_episodic": req.is_episodic,
+        "event_date": event_date.isoformat() if event_date else None,
+        "decay_rate": decay,
+    }
 
 
 @router.post("/{memory_id}/restore")
@@ -214,6 +297,9 @@ async def preview_prune(
                 last_accessed_at=m.last_accessed_at.isoformat() if m.last_accessed_at else None,
                 access_count=m.access_count,
                 is_pinned=m.is_pinned,
+                is_episodic=m.is_episodic,
+                event_date=m.event_date.isoformat() if m.event_date else None,
+                decay_rate=m.decay_rate,
             )
             for m in would_prune
         ],

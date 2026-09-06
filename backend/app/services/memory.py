@@ -83,7 +83,19 @@ class MemoryService:
         memories: list[dict],
         source_turn_id: uuid.UUID | None = None,
     ) -> list[Memory]:
-        """Add multiple memories. Embeds them in one batch for efficiency."""
+        """Add multiple memories. Embeds them in one batch for efficiency.
+
+        Each memory dict can have these keys:
+        - content (required)
+        - category (default: fact)
+        - source_type (default: conversation)
+        - confidence (default: 0.8)
+        - is_episodic (default: false) — v1.2
+        - event_date (default: None) — v1.2, ISO 8601 string
+        - decay_rate (default: 0.0) — v1.2
+        """
+        from datetime import datetime
+
         if not memories:
             return []
         contents = [m["content"] for m in memories]
@@ -99,6 +111,15 @@ class MemoryService:
                 existing.access_count += 1
                 results.append(existing)
                 continue
+
+            # Parse event_date if it's a string
+            event_date = mem_data.get("event_date")
+            if isinstance(event_date, str):
+                try:
+                    event_date = datetime.fromisoformat(event_date.replace("Z", "+00:00"))
+                except (ValueError, TypeError):
+                    event_date = None
+
             memory = Memory(
                 user_id=user_id,
                 content=mem_data["content"],
@@ -107,6 +128,10 @@ class MemoryService:
                 source_turn_id=source_turn_id,
                 confidence=mem_data.get("confidence", 0.8),
                 embedding=embedding,
+                # v1.2 episodic memory fields
+                is_episodic=bool(mem_data.get("is_episodic", False)),
+                event_date=event_date,
+                decay_rate=float(mem_data.get("decay_rate", 0.0)),
             )
             db.add(memory)
             results.append(memory)
@@ -124,9 +149,17 @@ class MemoryService:
         threshold: float | None = None,
         category: str | None = None,
     ) -> list[tuple[Memory, float]]:
-        """Semantic search for relevant memories. Returns (memory, similarity) tuples."""
+        """Semantic search for relevant memories. Returns (memory, adjusted_score) tuples.
+
+        Score = cosine_similarity × date_decay_factor.
+        - For semantic memories (is_episodic=False, decay_rate=0.0): decay=1.0 (no decay)
+        - For episodic memories: decay = 0.5 ^ (days_since_event × decay_rate)
+          where decay_rate=1.0 means "lose half weight every 30 days"
+        """
         top_k = top_k or self.top_k
         threshold = threshold if threshold is not None else self.threshold
+        # Fetch more than top_k to allow decay to drop some below threshold
+        fetch_k = top_k * 3 if top_k else 30
 
         query_embedding = await self.llm.embed(query)
 
@@ -136,32 +169,66 @@ class MemoryService:
             select(Memory, Memory.embedding.cosine_distance(query_embedding).label("distance"))
             .where(Memory.user_id == user_id, Memory.is_deleted == False)  # noqa: E712
             .order_by("distance")
-            .limit(top_k)
+            .limit(fetch_k)
         )
         if category:
             stmt = stmt.where(Memory.category == category)
         result = await db.execute(stmt)
         rows = result.all()
 
-        # Filter by threshold
-        relevant = []
+        # Compute date decay and adjusted score
+        now = datetime.now(timezone.utc)
+        scored: list[tuple[Memory, float]] = []
         for memory, distance in rows:
-            similarity = 1.0 - distance
-            if similarity >= threshold:
-                relevant.append((memory, similarity))
+            base_similarity = 1.0 - distance
+            decay = self._compute_decay(memory, now)
+            adjusted = base_similarity * decay
+            if adjusted >= threshold:
+                scored.append((memory, adjusted))
                 # Update access stats
-                memory.last_accessed_at = datetime.now(timezone.utc)
+                memory.last_accessed_at = now
                 memory.access_count += 1
-        if relevant:
+
+        # Sort by adjusted score (descending) and take top_k
+        scored.sort(key=lambda x: x[1], reverse=True)
+        top = scored[:top_k]
+        if top:
             await db.commit()
 
         logger.debug(
             "memory_recall",
             query=query[:50],
-            n_results=len(relevant),
-            top_similarity=relevant[0][1] if relevant else 0,
+            n_candidates=len(rows),
+            n_after_decay=len(scored),
+            n_returned=len(top),
+            top_adjusted=top[0][1] if top else 0,
         )
-        return relevant
+        return top
+
+    @staticmethod
+    def _compute_decay(memory: Memory, now: datetime) -> float:
+        """Compute date decay factor for a memory.
+
+        Returns 1.0 for non-episodic memories (no decay).
+        For episodic memories, returns 0.5 ^ (days_since_event × decay_rate).
+        """
+        if not memory.is_episodic:
+            return 1.0
+        # Use event_date if set, otherwise fall back to created_at
+        reference_date = memory.event_date or memory.created_at
+        if reference_date is None:
+            return 1.0
+        # Handle timezone-naive datetimes (some older rows)
+        if reference_date.tzinfo is None:
+            reference_date = reference_date.replace(tzinfo=timezone.utc)
+        days_since = max(0, (now - reference_date).total_seconds() / 86400.0)
+        decay_rate = memory.decay_rate or 0.0
+        if decay_rate <= 0:
+            return 1.0
+        # 0.5 ^ (days × decay_rate): decay_rate=1.0 → half every 30 days
+        # decay_rate=2.0 → half every 15 days
+        # decay_rate=0.5 → half every 60 days
+        return 0.5 ** (days_since * decay_rate / 30.0)
 
     async def _find_similar(
         self,
