@@ -39,6 +39,7 @@ from app.services.search import SearchService
 from app.services.twin import TwinService
 from app.services.voice_out import TTSService
 from app.services.voice_in import get_transcriber
+from app.bot.look_handlers import cmd_look, on_look_callback
 
 logger = structlog.get_logger(__name__)
 
@@ -55,6 +56,7 @@ Just send a voice message. I'll reply with a voice message. That's the whole poi
 /chat — start a fresh conversation
 /voice — change my voice (try different ones, set your favorite)
 /voices — hear samples of all available voices
+/look — set or change my visual look (v2.1)
 /forget — forget the last thing I said (and the memory of it)
 /memory — see what I remember about you
 /stats — how much I've learned
@@ -65,11 +67,13 @@ Just send a voice message. I'll reply with a voice message. That's the whole poi
 *Images*
 🖼 *Send me a photo* — I'll describe what I see and react to it
 🖼 *Ask for a picture* — I'll generate one and send it back ("send me a picture of the beach")
+🖼 *With a look set* — every picture features the same face I chose with /look
 
 *Tips*
 • Long-press a voice message to save it
 • Reply "not me" to any of my messages if I get something wrong — I'll learn
 • Use /voice to try a different voice for a day, or make it permanent
+• Use /look to pick a face; every image I send after that will look like me
 • Image generation takes 5-15s, vision takes 2-5s
 
 Have fun. I'm listening. 🎧"""
@@ -139,12 +143,21 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("settings", self._cmd_settings))
         self._app.add_handler(CommandHandler("upgrade", self._cmd_upgrade))
         self._app.add_handler(CommandHandler("image", self._cmd_image))
+        # v2.1.0: look command
+        self._app.add_handler(CommandHandler("look", cmd_look))
         # Voice and text messages
         self._app.add_handler(MessageHandler(filters.VOICE, self._on_voice))
         self._app.add_handler(MessageHandler(filters.AUDIO, self._on_voice))
         self._app.add_handler(MessageHandler(filters.PHOTO, self._on_photo))
         self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_text))
         # Callback queries (button presses)
+        # v2.1.0: route look-prefixed callbacks to on_look_callback,
+        # everything else to the existing voice handler. Order matters
+        # in python-telegram-bot: first matching handler wins.
+        from telegram.ext import CallbackQueryHandler
+        self._app.add_handler(
+            CallbackQueryHandler(on_look_callback, pattern=r"^look_")
+        )
         self._app.add_handler(CallbackQueryHandler(self._on_callback))
 
     # ------------------------------------------------------------------
