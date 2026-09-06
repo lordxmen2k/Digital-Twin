@@ -32,6 +32,7 @@ from app.core.config import get_settings
 from app.db.models import Conversation, Memory, Turn, Twin, User
 from app.db.session import AsyncSessionLocal
 from app.services.llm import OllamaClient
+from app.services.look import LookService
 from app.services.memory import MemoryService
 from app.services.persona import PersonaService
 from app.services.search import SearchService
@@ -639,7 +640,10 @@ async def run_bot() -> None:
         search = SearchService()
         persona = PersonaService(llm)
         memory = MemoryService(llm)
-        twin = TwinService(llm=llm, tts=tts, memory=memory, persona=persona, search=search)
+        look = LookService()
+        twin = TwinService(
+            llm=llm, tts=tts, memory=memory, persona=persona, search=search, look=look
+        )
 
         bot = TelegramBot(twin)
         await bot.start()
