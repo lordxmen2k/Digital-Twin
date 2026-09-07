@@ -38,6 +38,7 @@ RUNNERS=(
     "run_movie_skill_tests"
     "run_v45_tests"
     "run_v46_tests"
+    "run_v47_tests"
 )
 
 TOTAL_PASS=0
