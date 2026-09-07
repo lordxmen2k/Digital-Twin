@@ -1,8 +1,8 @@
 # Digital Twin v4.x+ Research: From Persistent Profile → Proactive Personal Assistant
 
-> **Status:** Research, not a spec. No code yet. Sign-off required before any v4.x+ feature work.
+> **Status:** Research, not a spec. No code yet. Sign-off received (§4.6), awaiting v4.1.0 design note.
 > **Author:** MiniMax-M3, in conversation with the user
-> **Date:** 2026-09-06
+> **Date:** 2026-09-07 (borghei evaluation + sign-off answers appended)
 > **Audience:** User (Gerald / Tico Internet LLC) for direction sign-off
 
 ---
@@ -229,17 +229,50 @@ v3.5.0 MCP tools are developer-facing and capability-constrained (6 tools, 5 for
 
 Why this order: each step has a working product at the end, the riskiest primitives (skill loader, task runner) come first when the user is freshest, and the "spontaneous" / "ethical" questions are deferred to v5.x when we have more usage data.
 
-### 4.6 Open questions for sign-off
+### 4.6 Sign-off — answers received 2026-09-07
 
-> These need answers before any v4.x code.
+> ✅ **All 7 questions answered by the user. Sign-off received.** Proceeding to v4.1.0 design note.
 
-1. **"Spontaneous" research** — the user said "spontaneous, not scripted, but doesn't have to happen right away." Does that mean the twin should be able to *start* a task on its own (e.g. "I noticed you asked about $XYZ a few times, want me to do a deep dive this week?")? Or does it mean *task execution* is spontaneous (the LLM decides how to break down a 30-min research into 5 calls), not task *initiation* (the user always starts it)? My default is the latter: user-initiated only, twin decides execution.
-2. **"Spontaneous" notifications** — when a task finishes, can the twin ping the user to tell them, or only show up in `/tasks`? My default: ping, but only via the existing v3.8.0 1-ping/week cap, with the existing "good reason" gate (so it's a `memory_recall_needed` flavor, not a new channel).
-3. **What skills ship in v4.3.0?** — stock research? Logo design? Fridge recipe? All three? The user picks.
-4. **Cost caps** — is $0.50/task and 50K tokens/task the right ceiling? Single-user home setup, MiniMax API, $20-50/mo monthly cap by default. Need the user to confirm appetite.
-5. **"Not financial advice" disclaimer** — baked into the LLM system prompt at the orchestrator level (not per-skill) so no skill can accidentally skip it. User confirmation?
-6. **Goal vs Task UX** — separate `/goals` and `/tasks` pages, or one "progress" page that groups both? My default: separate.
-7. **Skill self-extension** — should the user be able to *write their own* skills (upload `SKILL.md`)? My default: not in v4.x, deferred to v5+ after we've seen how the closed set plays.
+1. **"Spontaneous" research** — ✅ **User confirmed: execution-spontaneous, initiation user-only.** Twin decides *how* to execute a task; user always *starts* it. No twin-initiated tasks in v4.x. (Q1)
+2. **"Spontaneous" notifications** — ✅ **User confirmed: yes, twin can ping the user when a task finishes, routed through the existing v3.8.0 1-ping/week cap with the existing "good reason" gate.** Same channel, no new surface. (Q2)
+3. **First skill in v4.3.0** — ✅ **User picked: fridge-recipe.** Logo and stock-research come later (likely v4.4–v4.5). Fridge is the gentlest entry point (uses VLM, no financial disclaimer, no trademark concerns). (Q3)
+4. **Cost caps** — ✅ **User confirmed $0.50/task, $20/mo default budget.** Clarification: these are *our* internal MiniMax API spend, not a charge to the user. Digital Twin stays free; this is just the API burn-rate ceiling to keep the lights on. The user can opt to raise the cap in settings; default is conservative. (Q4)
+5. **"Not financial advice" disclaimer** — ✅ **User confirmed: only for money-related / sensitive topics** (stock market trading and investing, tax advice, legal/medical, anything where the user could be harmed by acting on the output). NOT a blanket "every skill gets a disclaimer" rule. Implementation: disclaimer required when a skill's *category* is in a small closed allowlist (`money`, `legal`, `medical`, `investment`). Anything else, no disclaimer. (Q5)
+6. **Goal vs Task UX** — ✅ **User confirmed: separate pages.** `/settings/goals` and `/settings/tasks` are distinct. (Q6)
+7. **Skill self-extension** — ✅ **User's answer (paraphrased): "We define the skills on the server, but they can be *created based on user interactions* so we remember them the next time the user asks for the same thing again and we know how to perform it to their expectations."** This is **a new primitive, not in the original proposal.** See §4.7 below. (Q7)
+
+### 4.7 NEW primitive (per Q7): `LearnedSkill` — skills the twin writes from user feedback
+
+> The user's insight: skills shouldn't be a closed allowlist forever. If a user teaches the twin "for the bakery logo, I want muted earth tones, sans-serif, no clipart" — that *becomes* a skill the twin invokes the next time logo design comes up.
+
+**Shape:**
+- A `LearnedSkill` is a `SKILL.md` generated by the LLM, based on:
+  1. The original skill template (e.g. `logo-design` base skill)
+  2. The user's feedback across sessions (memory records tagged `skill_feedback`)
+  3. A summary the LLM writes when enough signal accumulates
+- A `LearnedSkill` is **per-user** (private to one user, never shared — fits v3.0 private suite)
+- A `LearnedSkill` is **revisable** — the user can edit the `SKILL.md` text in `/settings/skills/learned/<id>`
+- A `LearnedSkill` is **deletable** — user can throw it out and start fresh from the base skill
+- A `LearnedSkill` is **proposable** — twin only *generates* one when there's enough signal (3+ feedback events on the same base skill, per the user's "remember them the next time" rule), and the user must accept the proposal
+
+**Storage:** same `backend/skills/<skill_id>/SKILL.md` disk format, with a per-user subdirectory `backend/skills/learned/<user_id>/<base_skill_id>.md` so the open-source version of the project has no per-user data baked in.
+
+**Hard constraints (proposed):**
+1. **User-initiated only** — the twin never generates a `LearnedSkill` on its own. It *proposes* after threshold; user accepts/edits/rejects. (Mirrors v3.0's "no automatic inclusion" pattern from v3.3.0 journal.)
+2. **No cross-user contamination** — `LearnedSkill` files are namespaced by user UUID; the LLM never sees another user's learned skill.
+3. **No auto-applied** — even after acceptance, the learned skill is *one option* the orchestrator can use, not a hard override. The base skill still runs by default.
+4. **Versioned** — every edit increments a version; the user can roll back to any version.
+5. **Visible in settings** — `/settings/skills/learned` lists all current `LearnedSkill`s with a "delete", "edit", "view history" button each.
+6. **No PII leakage** — `LearnedSkill` is generated by the LLM, but the user reviews the output before it's saved. Hard guard: a `LearnedSkill` containing the user's real name, email, phone, or address is a refusal (per v3.6.0).
+
+**What this is NOT:**
+- NOT fine-tuning (we're not training a model on user data; we're just generating a markdown file)
+- NOT a GPTs / custom-GPT competitor (not user-uploadable from outside; not shareable; not searchable)
+- NOT a personal memory dump (it's structured *skill instructions*, not conversation history)
+
+**Why this matters for the user's vision:** this is what closes the loop on "an actual assistant, not a chatbot." A chatbot forgets. An assistant learns how *you* want things done. `LearnedSkill` is the mechanism for that learning, scoped to skills the user actually uses, with the user always in control.
+
+**Where this lands in the build order:** not in v4.1.0. Most likely v4.5.0 or v4.6.0, after we've shipped 2-3 base skills and have real feedback data to design the generator prompt against. We don't want to over-engineer the generator before we have signal.
 
 ---
 
@@ -325,17 +358,93 @@ These are 2026 *alignment* problems, not just feature problems. The field has id
 - <https://arxiv.org/abs/2505.02709> — "Evaluating Goal Drift in Language Model Agents" (AAAI/ACM 2025)
 - KAIROS framework (academic) — tick-based heartbeats, SleepTool economic throttling
 - Chen et al. 2025 — proactive AI assistant task completion +12-18% but user preference drops at high frequency
+- <https://github.com/borghei/Claude-Skills> — borghei/Claude-Skills (369 skills, MIT + Commons Clause, 913 Python scripts). Evaluated in §9.
 
 ---
 
-## 8. Status
+## 9. Evaluation of `borghei/Claude-Skills` (user-provided link, 2026-09-07)
+
+The user shared a link to <https://github.com/borghei/Claude-Skills> and asked for an evaluation. Here's the honest read.
+
+### 9.1 What it is
+
+- **369 SKILL.md files** across 33 categories, **913 Python helper scripts**
+- License: **MIT + Commons Clause** (open source, but the Commons Clause forbids selling the software or substantially-similar copies — fine for our use, which is a free open-source project, not a paid product)
+- Format: matches Anthropic's Agent Skills spec exactly — `SKILL.md` with YAML frontmatter (name, description, metadata), Markdown body with `## When to use this skill`, `## Inputs the skill expects`, `## Clarify First`, `## Workflows`, optional `scripts/`, `assets/`, `references/`
+- Author: Amin Borghei, updated 2026-07
+- Most skills are **prompt-only** (~80%); ~20% ship working Python tools (e.g. `investment_screener.py`, `due_diligence_checklist.py`, `calibration_scorer.py`)
+
+### 9.2 What's useful for Digital Twin
+
+| Category | Count | Useful for us? | Notes |
+|---|---|---|---|
+| **personal-productivity** | 13 | ⭐⭐⭐ Strong | `weekly-review`, `reflect`, `capture`, `deep-work`, `meeting-insights` map directly to the v4.x "assistant that knows your life" vision. **Closest existing template to what the user described.** |
+| **finance** | 3 | ⭐⭐⭐ Strong (for v4.4 stock-research) | `business-investment-advisor`, `financial-analyst`, `saas-metrics-coach` — full Python toolkits for screening, due diligence, ROI analysis. **Exactly the "deep dive on a stock" pattern the user described.** Will need disclaimer baked in (per Q5 sign-off). |
+| **engineering** | 92 | ⭐ Limited | Most are dev-team workflows (PR review, deployment, monitoring). Useful for a "tech help" skill but not core to v4.1–v4.4. |
+| **marketing** | 39 | ⭐ Limited | Not aligned with Digital Twin's "no public/social surface" v3.0 sniff test. Skip. |
+| **c-level-advisor** | 31 | ❌ Skip | Strategic-planning skills assume a business context. Not the user's life. |
+| **ra-qm-team** (regulatory/quality) | 27 | ❌ Skip | ISO/NIST compliance. Niche, not core. |
+| **project-management** | 68 | ⭐ Maybe later | `meeting-insights` is useful. The rest assume Jira/Linear/Asana integration we don't have. |
+| **research** | 4 | ⭐⭐⭐ Strong | `dossier`, `litreview`, `grants`, `patent` — exactly the "deep research" structure the user wants. Maps to v4.3 stock-research. |
+| **research-ops** | 4 | ⭐⭐ Maybe later | `market-research`, `clinical-research` are too domain-specific. |
+| **legal, hr-operations, business-operations, data-analytics, sales-success, product-team, vertical-advisors** | ~80 total | ⭐ / ❌ Mostly skip | Most assume enterprise context. Pick individual gems later if relevant. |
+| **No recipe/cooking/food skills** | 0 | — | **Genuinely missing. The user's first-pick skill (`fridge-recipe`) has no template in this repo. We'll write it from scratch.** |
+
+### 9.3 What we'd actually use
+
+**For v4.1.0 (Skills foundation):** none — the foundation is just the loader/dispatcher; no skills ship in v4.1.0.
+
+**For v4.3.0 (fridge-recipe, the user's first-pick):** **write from scratch.** No template in borghei for image→recipe. The pattern is: receive image attachment → call `image_understand.py` (already exists, MiniMax-VL-01) → parse ingredients → prompt LLM for 3 recipe cards ranked by "what's most likely in your fridge" → log to journal if user wants. Maybe lift the `## Clarify First` pattern from borghei (ask about dietary restrictions before generating).
+
+**For v4.4.0 (stock-research):** **borrow heavily from `finance/business-investment-advisor/`.** Three scripts: `investment_screener.py` (298 lines), `portfolio_analyzer.py` (323 lines), `due_diligence_checklist.py` (323 lines). We'll need to:
+- Port them to our async Python + httpx style (borghei's are stdlib-only, sync)
+- Wrap with our refusal library (v3.6.0) + "not financial advice" disclaimer (per Q5)
+- Wire into our `SearchService` (SearXNG) for live data instead of borghei's static JSON input
+- Add cost-cap enforcement (Q4)
+
+**For v4.5.0 (logo-design):** **no template in borghei.** Write from scratch using our existing `MiniMaxImageGen` + `MiniMaxImageUnderstand` + a new "design brief" extraction prompt.
+
+**For v4.6.0 (morning-brief):** **borrow from `personal-productivity/weekly-review/`.** The `weekly_review_synthesizer.py` script and the `## Workflows` structure are directly applicable. Adapt for "morning" cadence instead of "weekly."
+
+**For the `LearnedSkill` primitive (§4.7):** **no template anywhere.** This is genuinely new. borghei's repo is 100% hand-authored skills, zero generation. We design from scratch.
+
+### 9.4 Honest concerns
+
+1. **Prompt-only skills are mostly filler.** About 80% of borghei's 369 skills are Markdown-only "here's how to think about X" — useful as a reference doc, not as a runtime tool. We should NOT port these as-is; the right move is to read 5-10 that look promising, *write our own* based on the pattern, and skip the rest.
+
+2. **The Commons Clause is fine for us but worth flagging.** We can use, modify, distribute, fork. We just can't sell Digital Twin if its primary value comes from ported borghei skills. Since Digital Twin is Apache 2.0 free software, this is a non-issue. Just noting it for the record.
+
+3. **The Python scripts assume local files, not APIs.** `investment_screener.py` reads a JSON file with `{"opportunities": [...]}`. To get real "research on $XYZ" the user has to actually want, we need live data → that means wiring to our `SearchService` (SearXNG) and probably the FMP MCP (per the user's WSD-style memory: FMP via fastmcp is the working pattern for finance). borghei's scripts are templates, not turnkey.
+
+4. **The descriptions are too long for our LLM orchestrator.** borghei's `SKILL.md` files are 300-500 lines. Our orchestrator's context window can't afford to load 5 of those per turn. We'll need to extract a short "trigger description" (2-3 sentences) for the orchestrator's selection step, and load the full body only after the skill is selected. (Same progressive-disclosure pattern Anthropic uses; we'll just do it more aggressively.)
+
+5. **Categories don't all map.** borghei's repo is built for "Claude Code as a productivity OS for one person" — it's a vibe-coded personal toolkit, not a curated library. Some categories (the 92 engineering skills, most marketing) are noise for our use case. We pick the 5-10 skills worth lifting and ignore the other 359.
+
+### 9.5 Net verdict
+
+- **Useful as inspiration and as a template format.** Not useful as a drop-in library.
+- **Best lifts:** `finance/business-investment-advisor` (for v4.4 stock-research), `personal-productivity/weekly-review` + `reflect` (for v4.6 morning-brief and v5.x self-improvement primitives), `research/dossier` (for v4.3 fridge-recipe structure, though the actual content is different).
+- **Pattern to copy:** the `## Clarify First` section. We've been winging "ask the user for missing input"; borghei's "stop rule: ask only the 2-3 that most change the output" is a clean heuristic we'll adopt across all v4.x skills.
+- **Pattern to skip:** the long `## When to use this skill` decision tree. Our orchestrator's skill selector uses embedding-similarity against the description field, not a 200-line decision tree. borghei's structure is human-friendly; ours needs to be LLM-friendly.
+
+### 9.6 Sources
+
+- Repo: <https://github.com/borghei/Claude-Skills>
+- Author: Amin Borghei, 369 skills, MIT + Commons Clause
+- CHANGELOG entries showing skill growth: 343 skills (May 2026) → 369 (current)
+- Categories evaluated by `ls -d */` + per-skill `head` inspection of `SKILL.md`
+
+---
+
+## 10. Status
 
 - [x] Research phase: 6 web searches across general proactive AI, multimodal, second-brain, AI memory APIs, Claude Skills, ChatGPT Tasks, AI companion apps
 - [x] Digital Twin audit: 22 backend services reviewed, 7 primitives mapped to user examples
 - [x] v4.x direction proposed: 3 new primitives (Skill, Task, Goal) + 7 open questions
-- [ ] **AWAITING USER SIGN-OFF** before any v4.x+ code
-- [ ] v4.x design note will be written after sign-off (separate doc, hard constraints for each primitive)
-- [ ] v4.1.0 (Skills foundation) and onward depend on sign-off and the answers to §4.6
+- [x] **Sign-off received 2026-09-07: all 7 questions answered, including the new `LearnedSkill` primitive from Q7**
+- [x] borghei/Claude-Skills evaluated: useful as inspiration, not as a drop-in; specific lifts identified for v4.3, v4.4, v4.6
+- [ ] v4.1.0 design note (Skills foundation) — **next deliverable, awaiting write-up**
+- [ ] v4.1.0 (Skills foundation) → v4.2.0 (Task runner) → v4.3.0 (fridge-recipe skill) → ...
 
 ---
 
