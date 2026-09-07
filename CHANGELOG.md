@@ -4,6 +4,188 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.4.0] - 2026-09-07 — Proposal-planner + movie-recommendation skill
+
+### Big-picture
+
+v4.4.0 ships the **proposal-planner** as the 4th reservoir entry —
+the canonical test of multi-day ProactiveFlow orchestration. Plus
+2 more companion entries (weekend_checkin, hobby_recall) and the
+**movie-recommendation** skill as a real test of the SKILL.md
+pipeline (the first new skill since v4.2.0's three initial skills).
+
+The proposal-planner is the most emotionally loaded scenario the
+user has described: it triggers when they mention proposing,
+offers a 3-week plan, and must NEVER reveal the surprise, NEVER
+auto-buy anything, NEVER contact the partner. It's the hardest
+test of the "butler doesn't snitch" principle.
+
+### What landed
+
+**3 new reservoir entries** (total: 6):
+- **`proposal_planner.yaml`** — 4-message patience, 3-day followup
+  (give the user space to think). Gentle tone, leads with
+  congratulations. Chains to `wedding_outfit` after 30 days.
+- **`weekend_checkin.yaml`** — Friday check-in, 2-message patience,
+  no followup. Companion framing, not concierge.
+- **`hobby_recall.yaml`** — "I used to play guitar" → "want to pick
+  it back up?" Gentle, low-pressure.
+
+**1 new skill** (`movie-recommendation/SKILL.md`):
+- 3 picks, streaming-service-aware, taste-aware
+- Reads `streaming_services` + `genre_preferences` from persona
+- Tone: friend who knows your taste, NOT a critic
+- Hard caps: only 3 picks, only services you have, no spoilers
+- Mature content gated on `mature_content` boolean
+
+**4 new persona columns** (purely additive):
+- `streaming_services`: JSONB array (e.g. `["Netflix", "Hulu"]`)
+- `genre_preferences`: JSONB array (e.g. `["horror", "sci-fi"]`)
+- `mature_content`: BOOLEAN (NC-17 opt-in, default false)
+- `rideshare_preference`: VARCHAR (referenced by out_with_friends)
+
+**Migration** `20260915_0004_movie_skill` (additive, NULL-allowed).
+
+### Hard rules (all enforced + tested)
+
+The "butler doesn't snitch" principle at its hardest — the
+proposal-planner:
+1. NEVER reveals the surprise to anyone
+2. NEVER auto-buys anything
+3. NEVER contacts the partner
+4. NEVER uses the partner's name in any outward-facing text
+5. Lead with congratulations, not a checklist
+6. Multi-day ProactiveFlow uses the v3.8.0 1-ping/week channel
+7. Tone check on the opening (rejects nagging/manufactured emotion)
+
+The movie-recommendation skill:
+1. Only 3 picks, no "here are 5 options"
+2. Only services the user subscribes to
+3. No "where to watch" links (no JustWatch integration yet)
+4. No spoilers
+5. No critical reviews (personal "why you'll like it" only)
+6. Mature content gated on opt-in
+
+### Runtime fixes (bigger than the new content)
+
+- `loader_helpers.py`: `VALID_REQUIRES_USER_CONTEXT` expanded with
+  4 new types (`streaming_services`, `genre_preferences`,
+  `rideshare_preference`, `home_location`)
+- `loader_helpers.py`: `_parse_simple_yaml` now handles inline
+  flow-style lists (`[a, b]`) — SKILL.md files can write
+  `requires_user_context: [body_schema, events]` cleanly
+- `_yaml.py` (reservoir): `_strip_inline_comment` handles `#` in
+  scalar values, respecting quotes
+- `Scenario` dataclass: added `next_scenario_delay_days` field
+
+### Tests
+
+- 9 new tests in `test_reservoir.py` (3 v4.4.0 tone checks, 3
+  v4.4.0 matcher tests, 2 proposal-planner privacy/chain tests)
+- 11 new tests in `test_movie_skill.py` (skill loader, flow-style
+  list parser, VALID_REQUIRES_USER_CONTEXT, migration)
+- All 15 unit test runners + 63 e2e checks pass
+- Project total: 514 + 9 + 11 = 534 unit + 63 e2e = 597
+
+### What's next
+
+- **v4.5.0** — event-outfit polish + LearnedSkill primitive (per-user
+  skill variants from accumulated feedback)
+- **v4.6.0** — auto-parts-finder + local-events (each one a new
+  reservoir entry, each uses 3rd-party API contracts that need
+  to be researched and signed off)
+
+## [4.3.0] - 2026-09-07 — Reservoir (scenario runtime + 3 first entries)
+
+### Big-picture
+
+v4.3.0 turns the v4.2.0 primitives into a **reservoir** — a content
+set of pre-designed "common life scenario" flows. Each entry is a
+YAML file that the butler loads at startup, matches against user
+messages, and runs as a ProactiveFlow. New entries can be added
+without code changes.
+
+This is the foundation for the "companion butler" framing: the
+butler is proactive about the things that matter (loneliness,
+shared experiences, practical help) without being naggy, because
+every entry has explicit patience decay + the important-thing
+override flag.
+
+### What landed
+
+**`docs/RESERVOIR_SPEC.md`** — the contract for every scenario entry.
+5 mandatory fields (trigger, opening, branches, patience, important_thing)
+plus 3 optional (required_context, next_scenario, tags). Pure content
+contract — no code, just YAML.
+
+**3 first scenario entries** (as YAML files in `backend/app/scenarios/`):
+- **`beach_photo.yaml`** — user mentions being at the beach → butler
+  asks for a photo, keeps the conversation going. Light, curious tone.
+- **`out_with_friends.yaml`** — user is out with friends → butler
+  texts later to check in, optionally asks about Uber (if known).
+  Peer-energy, NOT parental. NO "be safe" / "drive safe."
+- **`hiking_trails.yaml`** — user mentions hiking → butler offers
+  trail suggestions near current location, asks where the user is
+  if not known. Enthusiastic, offers help without assuming.
+
+**Reservoir runtime** (`backend/app/scenarios/__init__.py`):
+- `load_all(scenarios_dir)` at startup
+- `try_match_scenario(user_message, active_scenarios)` — first-match-wins
+- 3 match strategies: substring, regex, llm_judge (substring fallback for now)
+- 8 hard rules enforced at load time (id pattern, opening tone check,
+  max opening chars, etc.)
+- `compute_patience_budget()` for per-user opt-out decay
+
+**Pure-Python YAML parser** (`backend/app/scenarios/_yaml.py`):
+- 280 lines, zero dependencies (no PyYAML needed)
+- Handles the subset we need: nested mappings, lists, block scalars (`|`)
+- Pre-validated against the 3 shipped scenarios + 8 parser tests
+
+**DB migration** `20260915_0003_reservoir`:
+- New table `scenario_patience` (per (user, scenario) opt-out count)
+- New column `user_preferences.scenario_opt_outs` (JSONB)
+- Purely additive
+
+**Tests**: 43 new tests in `test_reservoir.py`:
+- 8 YAML parser tests
+- 14 scenario loader tests (validation + tone check)
+- 12 scenario matcher tests (substring, regex, active-scenarios-skip)
+- 6 patience budget tests
+- 3 constants tests
+
+### Hard rules (all enforced + tested)
+
+1. **SCENARIO_ID_PATTERN** = `^[a-z][a-z0-9_]{0,99}$`
+2. **MAX_SCENARIOS = 100** (hard cap on registry size)
+3. **MAX_OPENING_CHARS = 500** (rejects verbose openings)
+4. **Tone check on every opening** (rejects nagging patterns)
+5. **No scenario stacking** (skip scenarios in `active_scenarios`)
+6. **First-match-wins** (sorted by scenario_id for determinism)
+7. **Patience floor >= 0** (never go negative)
+8. **Empty patterns rejected** (must have at least 1 trigger)
+
+### The 3-part politeness model (refined in v4.3.0)
+
+Per the user's "reservoir + try-a-few + important-thing override"
+rule (2026-09-07), the butler's politeness model is:
+- **Layer 1 — Tone**: every message passes `passes_tone_check()`
+- **Layer 2 — Patience + decay**: per-scenario budget that decrements
+  on opt-out. Opt-out count 0 = full 3 messages; count 1 = 2 messages;
+  count 2 = 1 message; count 3+ = 0 (don't fire unless user opts back in)
+- **Layer 3 — Important-thing override**: certain flows (user's goals,
+  tasks, reminders) override the opt-out. The 3 first entries are
+  NOT important_thing; user goals/reminders (v4.2.0) ARE.
+
+### What's next
+
+- **v4.4.0** — proposal-planner flow (the canonical test of multi-day
+  ProactiveFlow) + start of v4.5.0 wedding flow expansion
+- **v4.5.0** — event-outfit polish + LearnedSkill primitive (per-user
+  skill variants from accumulated feedback)
+- **v4.6.0** — auto-parts-finder + movie-recommendation + local-events
+  skills (each one a new reservoir entry, each uses the 3rd-party API
+  contracts that need to be researched and signed off)
+
 ## [4.2.0] - 2026-09-07 — Tasks, ProactiveFlow, SkillEvaluator
 
 ### Big-picture
