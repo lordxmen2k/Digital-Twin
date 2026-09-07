@@ -22,6 +22,13 @@ from typing import Final
 
 VALID_SENSITIVE_DOMAINS: Final[frozenset[str | None]] = frozenset({
     None, "money", "legal", "medical", "investment",
+    # v4.7.0: integration skills (Spotify, Strava, Notion, Todoist,
+    # Pocket) tag themselves with 'third-party-data' so the audit
+    # log knows the output is derived from a 3rd-party API the user
+    # authorized. The tag does NOT change the disclaimer flow (no
+    # disclaimer is needed for "the butler read your Spotify"), but
+    # it does change the audit trail.
+    "third-party-data",
 })
 
 # Context that a skill can require from the user. The dispatcher checks
@@ -81,6 +88,13 @@ class SkillSpec:
     default_voice_neutral: bool
     body: str
     md_path: str
+    # v4.7.0: optional credentials requirement. If set, the skill
+    # needs the user to have a stored token for this service before
+    # it can run. The runner checks via CredentialsVault and
+    # returns the friendly 'paste your X key' refusal if not
+    # connected. The value must be in VALID_REQUIRES_CREDENTIALS
+    # (the closed set in compliance/integrations.py).
+    requires_credentials: str | None = None
 
     def cost_max(self) -> float:
         return float(self.cost_estimate.get("max_usd", 0.0))
@@ -394,6 +408,26 @@ def parse_skill_md(md_path: str | Path) -> SkillSpec:
         )
     requires_user_context = tuple(sorted(ctx_set))
 
+    # v4.7.0: requires_credentials (optional)
+    requires_credentials_raw = meta.get("requires_credentials", None)
+    requires_credentials: str | None = None
+    if requires_credentials_raw is not None:
+        if not isinstance(requires_credentials_raw, str):
+            raise SkillValidationError(
+                f"Skill {skill_id!r} has invalid requires_credentials "
+                f"(must be a string, got {type(requires_credentials_raw).__name__})."
+            )
+        # Validate against the closed set in compliance/integrations.py
+        from compliance.integrations import is_valid_service_id
+        if not is_valid_service_id(requires_credentials_raw):
+            from compliance.integrations import list_service_ids
+            raise SkillValidationError(
+                f"Skill {skill_id!r} requires_credentials "
+                f"{requires_credentials_raw!r} is not a known service. "
+                f"Allowed: {list(list_service_ids())}."
+            )
+        requires_credentials = requires_credentials_raw
+
     raw_cost = meta.get("cost_estimate", {})
     if not isinstance(raw_cost, dict):
         raise SkillValidationError(
@@ -442,4 +476,5 @@ def parse_skill_md(md_path: str | Path) -> SkillSpec:
         default_voice_neutral=default_voice_neutral,
         body=body,
         md_path=str(p.resolve()),
+        requires_credentials=requires_credentials,
     )

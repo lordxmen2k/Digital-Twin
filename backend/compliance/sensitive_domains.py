@@ -29,6 +29,12 @@ SENSITIVE_DOMAINS: Final[frozenset[str]] = frozenset({
     "legal",
     "medical",
     "investment",
+    # v4.7.0: integration skills tag themselves with this so the
+    # audit log knows the output is derived from a 3rd-party API
+    # the user authorized. No disclaimer is required (the user
+    # already opted in by connecting), but the audit signal is
+    # valuable.
+    "third-party-data",
 })
 
 
