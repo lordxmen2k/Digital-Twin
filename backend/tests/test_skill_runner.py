@@ -36,6 +36,17 @@ loader_mod = _load(
     "app.services.skill_loader",
     backend_dir / "app" / "services" / "skill_loader.py",
 )
+# v4.6.0: load the learned_skill_prompts module BEFORE the runner
+# so the runner's `from app.services.learned_skill_prompts import ...`
+# resolves via sys.modules.
+learned_skill_prompts = _load(
+    "app.services.learned_skill_prompts",
+    backend_dir / "app" / "services" / "learned_skill_prompts.py",
+)
+learned_skill = _load(
+    "app.services.learned_skill",
+    backend_dir / "app" / "services" / "learned_skill.py",
+)
 runner = _load(
     "app.services.skill_runner",
     backend_dir / "app" / "services" / "skill_runner.py",
