@@ -1,0 +1,66 @@
+scenario_id: purchase_cooldown_scenario
+version: 0.1.0
+description: >
+  When the user mentions a discretionary purchase, the butler
+  offers a 24-72h "still want this?" check-in via a follow-up
+  message. Companion-style — NOT a financial advisor, NOT a
+  savings coach. The user makes the call; the butler offers
+  the pause.
+  Pairs with the existing large-purchase-cooldown SKILL
+  (which is the "I want to be more deliberate" opt-in path);
+  this scenario is the natural language entry point for
+  mentions of any large spend.
+trigger:
+  match: regex
+  patterns:
+    - "((i|we) (just )?(bought|ordered|got|signed up for)) (a|an|the|my|that|this)? ?(\w+ ?\w*)"
+    - "((thinking about|considering|looking at) (buying|getting|ordering|signing up for)) (a|an|the|my|that|this)? ?(\w+ ?\w*)"
+    - "((just|finally) pulled the trigger on|pulled the trigger on) (a|an|the|my|that|this)? ?(\w+ ?\w*)"
+    - "((should i|do you think i should) (buy|get|order|pull the trigger on)) (a|an|the|my|that|this)? ?(\w+ ?\w*)"
+    - "purchase_cooldown_scenario_chain"
+opening: |
+  No judgment either way. If you want a moment to sit with
+  it, I'll check back in 48 hours. If you've already thought
+  it through, just say "all set" and I'll drop it.
+tone: |
+  Quiet, brief, no lecturing. The butler is a friend offering
+  a pause, not a savings coach. NEVER "are you sure" /
+  "do you really need" / "consider saving" / "are you sure
+  you can afford" / "buyer's remorse." The butler states the
+  pause is available and respects whatever the user decides.
+  Tone check: must NOT contain "are you sure" / "do you
+  really" / "can you afford" / "buyer's remorse" / "you
+  should" / "you must."
+branches:
+  - match: "(yes|yeah|sure|please|check back|remind me|cool)"
+    action:
+      text: "On it. I'll check back in 48 hours. If you change your mind before then, just say so."
+  - match: "(no|nope|all set|i'm good|already thought it through)"
+    action:
+      text: "Sounds good. Dropping it."
+      close: true
+  - match: "(more time|longer|give me a week|extend)"
+    action:
+      text: "Sure. I'll check back in a week instead."
+  - match: "(cancel|forget it|nevermind)"
+    action:
+      text: "Got it. No follow-up."
+      close: true
+patience:
+  initial_messages: 1
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags:
+  - companion
+  - purchase
+  - cooldown
+  - not-financial-advice
+  - opt-out-friendly
+  - pairs-with-large-purchase-cooldown-skill

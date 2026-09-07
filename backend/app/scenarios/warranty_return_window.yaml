@@ -1,0 +1,63 @@
+scenario_id: warranty_return_window
+version: 0.1.0
+description: >
+  When the user states a purchase with a return/warranty deadline
+  (e.g. "the laptop is returnable until Sept 30"), the butler
+  stores it as a fact and surfaces a heads-up a few days before
+  the window closes. NOT a shopping concierge — just a friend
+  who remembers the date.
+trigger:
+  match: regex
+  patterns:
+    - "((i|we) (just )?(bought|got|picked up|ordered)) (a|an|the|my) (\w+)"
+    - "((the|my) (\w+) (is|are) (returnable|returnable until|under warranty|warranty until) (until|through|to))"
+    - "((don't let me forget|remind me) (to (return|send back|warranty|register)) (the|my) (\w+))"
+    - "warranty_return_window_chain"
+opening: |
+  Got it. I'll flag it a few days before the window closes so
+  you can decide if you want to keep it or send it back. Want
+  to add anything else, or are we set?
+tone: |
+  Quiet, brief, no pressure. The butler is a deadline-memory,
+  not a "are you sure you want to keep that?" push. NEVER
+  "don't forget" / "last chance" / "act now" / "you should
+  return" / "buyer's remorse." If the user says "I'm keeping
+  it" the butler marks the fact as decided and stops nudging.
+  Tone check: must NOT contain "don't forget" / "last chance" /
+  "act now" / "limited time" / "you should" / "you must" /
+  "before it's too late."
+branches:
+  - match: "(yes|yeah|sure|add|another|one more)"
+    action:
+      text: "Sure. What's the next one?"
+  - match: "(no|nope|that's it|we're good|that's all|nothing else)"
+    action:
+      text: "Got it. I'll surface things as they come up."
+      close: true
+  - match: "(i('m| am) keeping (it|them)|keeping it|sent it back|returned)"
+    action:
+      text: "Sounds good. I'll mark it as decided and stop nudging."
+      close: true
+  - match: "(cancel|remove|delete|stop tracking)"
+    action:
+      text: "Got it. Removed from the list."
+      close: true
+patience:
+  initial_messages: 1
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags:
+  - companion
+  - warranty
+  - return-window
+  - gentle-reminder
+  - opt-out-friendly
+  - no-pressure
+  - uses-user-stated-facts

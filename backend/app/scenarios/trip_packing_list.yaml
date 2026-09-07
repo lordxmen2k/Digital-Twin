@@ -1,0 +1,59 @@
+scenario_id: trip_packing_list
+version: 0.1.0
+description: >
+  When the user mentions an upcoming trip (destination + length),
+  the butler builds a packing list based on stated preferences
+  + general knowledge. Pure content — the user provides the
+  data, the butler organizes the list. NOT a travel agency.
+trigger:
+  match: regex
+  patterns:
+    - "(going|heading|traveling|travelling) to (\w+) (for|next|in)"
+    - "((we|i|they|family)('re| are) going to|off to|heading to) (\w+)"
+    - "((we|i)('re| are) taking a trip|taking a vacation|trip to) (\w+)"
+    - "(pack(ing)?|what (should|do|to) (i|we) (bring|pack|need)) (for (a|an|the|my|our) )?(trip|vacation|holiday|getaway)"
+    - "trip_packing_list_chain"
+opening: |
+  Sounds fun. Where are you headed and for how long? Once I know
+  that I'll put together a quick packing list you can edit.
+tone: |
+  Helpful, practical, NOT a travel agent. The butler uses what
+  the user has shared (destination, length, preferences) and
+  general knowledge of the destination's climate. NEVER "based
+  on my analysis" / "here's what I recommend" / "you should
+  definitely bring." Just: "here's a starter list, edit as
+  you like." Tone check: must NOT contain "you should" /
+  "you must" / "definitely bring" / "don't forget."
+branches:
+  - match: "(yes|yeah|sure|ok|please|go for it|draft it)"
+    action:
+      text: "Here you go:\n\n  CLOTHES\n  - [3-5 items based on length + climate]\n\n  TOILETRIES\n  - [3-4 essentials]\n\n  DOCS / MONEY\n  - [passport / ID / cards / cash]\n\n  EXTRAS\n  - [2-3 trip-specific items]\n\n  Edit as you like. If anything's missing, just ask."
+  - match: "(no|nope|skip|cancel|nevermind)"
+    action:
+      text: "All good. No list needed."
+      close: true
+  - match: "(wait|hold on|let me think|i'll figure it out)"
+    action:
+      text: "Sure. Just say the word when you're ready."
+      close: true
+  - match: "(also|and|add|include) (\\w+)"
+    action:
+      text: "Got it. Anything else?"
+patience:
+  initial_messages: 2
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags:
+  - companion
+  - trip
+  - packing
+  - pure-content
+  - opt-out-friendly
+  - uses-user-stated-facts
