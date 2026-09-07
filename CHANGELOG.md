@@ -4,6 +4,41 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.9.0] - 2026-09-07 — v3.9 Polish pass
+
+### What's new
+
+A round of polish to make v3.0 production-ready: end-to-end
+smoke tests, a unified test runner, docs index, install
+script updates, README overhaul, help page updates.
+
+### Files added
+- `backend/tests/run_e2e_smoke.py` (10.5KB) — e2e smoke runner
+  with two modes: live (`E2E_BASE_URL=http://localhost:8000`)
+  and static (file-existence + endpoint-wiring checks)
+- `backend/tests/run_all.sh` (2.1KB) — unified test runner
+  for all 10 unit-test suites
+- `docs/README.md` (2.7KB) — docs index linking to every
+  spec, design note, and ETHICS.md
+
+### Files changed
+- `Makefile` — added `test`, `test-smoke`, `test-unit`,
+  `test-v3`, `test-e2e` targets; fixed a regex bug in
+  `make help` that was hiding targets with hyphens
+- `backend/.env.example` — added v3.x env vars
+  (`TWIN_ATTACHMENT_DIR`, `MCP_HOST`, `MCP_PORT`)
+- `README.md` — major rewrite: v3.0 feature summary at
+  the top, links to the design notes and spec
+- `frontend/app/help/page.tsx` — added all 13 settings
+  pages and the v3.x bot commands
+
+### Tests
+- `run_e2e_smoke.py` checks 53 wiring items (static mode)
+  or runs the full v3.x flow (live mode)
+- `run_all.sh` runs all 10 unit-test runners in sequence
+  with a summary
+- 299 unit tests pass + 53 e2e checklist items
+
 ## [3.8.0] - 2026-09-07 — v3.8 Proactive pings (7 hard constraints)
 
 ### What's new
