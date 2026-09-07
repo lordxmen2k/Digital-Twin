@@ -101,7 +101,7 @@ def is_explicit_positive_feedback(user_message: str) -> bool:
 def is_2turn_reask(
     user_message: str,
     last_user_message: str | None,
-    similarity_threshold: float = 0.65,
+    similarity_threshold: float = 0.50,
     embed_fn=None,
 ) -> bool:
     """Return True iff the user's current message is a re-ask of their
@@ -326,10 +326,19 @@ def evaluate_turn(
     # Step 2: gap signal
     gap = decide_gap_signal(user_message, matched_skill_id, last_user_message)
 
+    # Step 3: feedback_skill_id - which skill is the feedback about?
+    # Negative feedback attaches to the matched skill (the one whose
+    # output the user is rejecting). Positive feedback also attaches
+    # to the matched skill. The 2-turn reask with no matched skill
+    # (because the previous turn didn't have one) has no skill target.
+    feedback_skill_id: str | None = None
+    if feedback_type is not None:
+        feedback_skill_id = matched_skill_id or last_skill_invocation_id
+
     return EvaluationResult(
         gap_signal=gap if gap.should_record_gap_signal else None,
         feedback_type=feedback_type,
-        feedback_skill_id=last_skill_invocation_id if feedback_type else None,
+        feedback_skill_id=feedback_skill_id,
         # Proposal generation requires DB queries for the thresholds;
         # the caller checks and may set these fields.
         proposal_to_generate=None,

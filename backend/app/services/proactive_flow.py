@@ -130,6 +130,9 @@ class FlowState:
     next_action_at: datetime | None
     created_at: datetime
     finished_at: datetime | None
+    flow_id: uuid.UUID | None = None
+    user_id: uuid.UUID | None = None
+    trigger: str = ""
 
     @property
     def is_terminal(self) -> bool:

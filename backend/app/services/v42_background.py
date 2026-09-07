@@ -92,6 +92,7 @@ WEEKLY_PING_ENVELOPE_TYPES: Final[tuple[str, ...]] = (
     "user_mentioned_event",     # v4.2.0 ProactiveFlow reason
     "task_awaiting_user",       # v4.2.0 ProactiveFlow reason
     "user_inactive_too_long",   # v4.2.0 ProactiveFlow reason
+    "skill_proposal_pending",   # v4.2.0 ProactiveFlow reason
 )
 
 

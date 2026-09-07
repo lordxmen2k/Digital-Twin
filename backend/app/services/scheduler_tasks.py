@@ -52,7 +52,7 @@ class DueFlow:
 
 def select_due_flows(
     flows: list[FlowState],
-    flow_payloads: dict[uuid.UUID, dict[str, Any]],
+    flow_payloads: dict[uuid.UUID, dict[str, Any]] | None = None,
     now: datetime | None = None,
 ) -> list[DueFlow]:
     """Pure: given a list of flow states + payloads, return the
@@ -64,14 +64,19 @@ def select_due_flows(
 
     The payloads dict provides the trigger + payload info needed
     to build the next message. (Caller loads this from the DB.)
+    If payloads is None, the flow's own trigger is used and the
+    message text is empty.
     """
     if now is None:
         now = datetime.now(timezone.utc)
+    flow_payloads = flow_payloads or {}
     due: list[DueFlow] = []
     for f in flows:
         if f.is_terminal or f.state not in ("asked", "asked_again"):
             continue
         if f.next_action_at is None:
+            continue
+        if f.flow_id is None:
             continue
         delta = (f.next_action_at - now).total_seconds()
         # due if now is at or past next_action_at, but not more than DUE_WINDOW_S in the future
@@ -83,9 +88,9 @@ def select_due_flows(
             msg = payload.get("next_message_text", "")
             due.append(DueFlow(
                 flow_id=f.flow_id,
-                user_id=f.user_id,
+                user_id=f.user_id or uuid.uuid4(),
                 state=f.state,
-                trigger=payload.get("trigger", "unknown"),
+                trigger=f.trigger or payload.get("trigger", "unknown"),
                 next_message_text=msg,
             ))
     return due
@@ -110,8 +115,7 @@ def apply_send(
     if not passes_tone_check(message_text):
         logger.warning(
             "proactive_flow_message_failed_tone_check",
-            state=flow.state,
-            text_preview=message_text[:80],
+            extra={"flow_state": flow.state, "text_preview": message_text[:80]},
         )
         return flow
     # Determine the event
