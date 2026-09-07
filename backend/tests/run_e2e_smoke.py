@@ -313,6 +313,29 @@ def _run_static_checklist() -> int:
           "v3.8.0: backend/app/api/pings.py exists")
     check((backend_app / "services" / "pings.py").exists(),
           "v3.8.0: backend/app/services/pings.py exists")
+    # v4.1.0: skills foundation
+    check((backend_app / "skills" / "__init__.py").exists(),
+          "v4.1.0: backend/app/skills/__init__.py exists")
+    check((backend_app / "skills" / "loader_helpers.py").exists(),
+          "v4.1.0: backend/app/skills/loader_helpers.py exists")
+    check((backend_app / "services" / "skill_loader.py").exists(),
+          "v4.1.0: backend/app/services/skill_loader.py exists")
+    check((backend_app / "services" / "skill_dispatcher.py").exists(),
+          "v4.1.0: backend/app/services/skill_dispatcher.py exists")
+    check((backend_app / "services" / "skill_runner.py").exists(),
+          "v4.1.0: backend/app/services/skill_runner.py exists")
+    check((BACKEND_DIR / "compliance" / "sensitive_domains.py").exists(),
+          "v4.1.0: backend/compliance/sensitive_domains.py exists")
+    # Refusal library has 19 entries (10 v3.6.0 + 9 v4.1.0)
+    refusals_py = (BACKEND_DIR / "compliance" / "refusals.py").read_text()
+    check("TOTAL_REFUSAL_COUNT: Final[int] = 19" in refusals_py,
+          "v4.1.0: refusal library asserts 19 total entries")
+    check("is_v4_1_refusal" in refusals_py,
+          "v4.1.0: refusal library has is_v4_1_refusal helper")
+    # Dispatcher wired into chat orchestrator
+    twin_py = (backend_app / "services" / "twin.py").read_text()
+    check("skill_dispatch(" in twin_py,
+          "v4.1.0: skill dispatcher wired into chat orchestrator")
 
     # Migrations
     migrations = BACKEND_DIR / "migrations" / "versions"
@@ -327,6 +350,7 @@ def _run_static_checklist() -> int:
         "20260912_0001_mcp.py",
         "20260913_0001_style_mirror.py",
         "20260914_0001_proactive_pings.py",
+        "20260915_0001_skills_foundation.py",
     ]
     for m in expected:
         check((migrations / m).exists(), f"migration: {m}")

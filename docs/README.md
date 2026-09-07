@@ -27,13 +27,31 @@ to every doc the project ships.
   the proactive pings' 7 hard constraints (weekly cap, "good
   reason" gate, no streaks, etc.)
 
+## For v4.x design notes (the "AI butler" era)
+
+- [RESEARCH_V4X_PROACTIVE_ASSISTANT.md](RESEARCH_V4X_PROACTIVE_ASSISTANT.md) —
+  the v4.x research note (3 primitives: Skill, Task, Goal)
+- [DESIGN_V4_SKILLS_CATALOG.md](DESIGN_V4_SKILLS_CATALOG.md) — the
+  skills menu (12 skills in 4 waves, 5 hard refusals + 4 "anything
+  bad" refusals, the wedding-driven `ProactiveFlow` and `body_schema`
+  primitives, the `emotional-congruence` tone constraint)
+- [DESIGN_V4_1_SKILLS_FOUNDATION.md](DESIGN_V4_1_SKILLS_FOUNDATION.md) —
+  the v4.1.0 architecture: skill loader, dispatcher, runner,
+  progressive disclosure, refusal library v2 (20 total: 10 v3.6.0
+  + 5 brand + 4 "anything bad" + emotional-congruence check),
+  /settings/skills + /settings/refusals pages, 51 new unit tests
+
 ## For operators
 
 - [DEPLOYMENT.md](DEPLOYMENT.md) — production deployment guide
 
-## The 10 ETHICS.md refusals (also enforced in code)
+## The 20 ETHICS.md refusals (also enforced in code)
 
-The v3.6.0 release extracted these into a Python library:
+The v3.6.0 release extracted 10 refusals. v4.1.0 added 9 more
+(5 brand + 4 "anything bad"). The `is_v4_1_refusal()` helper
+in `backend/compliance/refusals.py` distinguishes them.
+
+**v3.6.0 (the original 10):**
 
 - `no-conversation-prolongation` (2.1)
 - `no-exit-guilt` (2.2)
