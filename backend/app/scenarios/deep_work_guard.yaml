@@ -1,0 +1,53 @@
+scenario_id: deep_work_guard
+version: 0.1.0
+description: >
+  The butler notices a pattern of context-switching during a
+  stated "focus block" or "deep work" window. Offers to silence
+  non-critical notifications. Companion framing, not a productivity
+  coach.
+trigger:
+  match: regex
+  patterns:
+    - "(in|starting|gotta) (a |my )?focus block"
+    - "(in|starting|gotta) (some |a )?deep work"
+    - "heads down (for|until) (the next|an hour|two hours|a while)"
+    - "(going|back) (into )?do not disturb"
+    - "(need to|want to|gotta) (concentrate|focus)"
+    - "(my )?focus time"
+opening: |
+  Got it. I'll keep the channel quiet for the next [FOCUS_DURATION]
+  — no pings from me. If you want, I can also note any non-urgent
+  stuff that comes in so you can catch up after. Cool?
+tone: |
+  Calm, supportive, never coach-y. NEVER "you should" / "you must"
+  / "you need to focus" / "discipline" / "deep work culture."
+  The butler is helping the user protect a stated boundary, not
+  enforcing one. If the user says "actually I changed my mind,"
+  the butler immediately lifts the guard.
+branches:
+  - match: "(yes|yeah|sure|please|do it|cool|sounds good)"
+    action:
+      text: "Locked in. See you on the other side. 👋"
+      pause_until: focus_end
+  - match: "(no|not now|nothing|i'm fine|just talk to me normally)"
+    action:
+      text: "Got it. I'll chat as usual."
+  - match: "(just|need) (5|10|15|30) more (minutes|min) of (chatter|talk|company)"
+    action:
+      text: "All good. I'm here for 5-10 more, then quiet."
+  - match: "(changed my mind|i'm done|nvm|nevermind)"
+    action:
+      text: "All good. Pretend I never asked. 🙂"
+patience:
+  initial_messages: 1
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 0
+    floor: 1  # The butler always offers once. The user can always decline.
+    reset_on_user_engagement: true
+important_thing: false
+required_context:
+  - focus_block_schedule  # optional, butler only asks if known
+next_scenario: null
+tags: [companion, focus, dnd, low-pressure, no-coach-tone]

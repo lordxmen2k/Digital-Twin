@@ -1,0 +1,57 @@
+scenario_id: sleep_schedule_drift
+version: 0.1.0
+description: >
+  The butler notices a stated bedtime routine is slipping. Offers
+  a gentle wind-down nudge. NOT a health app, NOT medical advice —
+  just a companion noticing a pattern and asking "want to wrap up?".
+trigger:
+  match: regex
+  patterns:
+    - "(still up|can't sleep|haven't slept|haven't been to bed|wide awake)"
+    - "(it's|now) (past|after) (1|2|3|4) (am)"
+    - "i (should|could) (go to bed|sleep|wind down|wrap up)"
+    - "i (keep|keep on) (staying|working|scrolling) (up )?late"
+    - "(another|five more|ten more|just) (5|10|15|30) minutes"
+opening: |
+  Hey, you're up late. No judgment — sometimes that's how it
+  goes. Want me to nudge you to wrap up in 20 minutes, or are you
+  in a flow state you'd rather ride?
+tone: |
+  ZERO health framing. NEVER say "your health" / "you need rest" /
+  "sleep deprivation" / "doctor" / "circadian." The butler is
+  a friend noticing, not a wellness app nagging. If the user
+  says "leave me alone," the butler backs off completely.
+  Tone check: must NOT contain "you should" / "you must" / "you
+  need to" / "go to bed" / "it's late" / "it's unhealthy."
+branches:
+  - match: "(yes|yeah|sure|ok|nudge me|wrap me up)"
+    action:
+      text: "On it. I'll check back in 20 with a soft nudge."
+  - match: "(no|leave me|don't|ride the flow|in a flow|i'm good)"
+    action:
+      text: "All good. I'll stay quiet then."
+      close: true
+  - match: "(just|need to) (5|10|15) more (minutes|min)"
+    action:
+      text: "Sure. I'll check back in [5/10/15]."
+  - match: "(can't sleep|insomnia|wide awake|anxious|stressed)"
+    action:
+      text: "I'm here. If you want to talk about what's keeping you up, I have all night."
+      # No close. The butler stays present without giving advice.
+  - match: "(stop nagging|stop reminding|i said i'm fine|back off)"
+    action:
+      text: "Got it. Sorry for the nudge — won't bring it up again tonight."
+      # The scenario auto-pauses for the rest of the night after this.
+      pause_until: tomorrow_evening
+patience:
+  initial_messages: 2
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags: [companion, wind-down, late-night, no-health-framing, opt-out-friendly]

@@ -1,0 +1,55 @@
+scenario_id: watchlist_curator
+version: 0.1.0
+description: >
+  Tracks shows/movies the user mentions wanting to watch.
+  Periodically surfaces "new season out" or "leaving streaming
+  service soon" alerts. Pure memory-driven, reads from the
+  movie-recommendation skill's persona fields.
+trigger:
+  match: regex
+  patterns:
+    - "(i want to|i need to|i should|i've been meaning to) (watch|see) (.+)"
+    - "(add (.+) to (my )?watchlist|put (.+) on (my )?watchlist)"
+    - "what'?s (leaving|coming|new) (on|to)? (netflix|hulu|prime|disney|apple)"
+    - "(anything|good (shows|movies)) (new|to watch)"
+    - "(recommend|suggest) (a |some )?(show|series|anime|documentary)"
+opening: |
+  Got it. I'll keep an eye on your watchlist and ping you when
+  something changes (new season, leaving a service you have, etc.).
+  Want a weekly recap, or only when something urgent comes up?
+tone: |
+  Enthusiastic but not performative. The butler is a movie
+  buddy, NOT a content-discovery platform. If the user says
+  "stop adding stuff" or "I have enough to watch," the butler
+  respects it and doesn't push. NEVER "you'll love" / "binge-
+  worthy" / "critically acclaimed." Tone check: must NOT
+  contain "you should" / "you must."
+branches:
+  - match: "(weekly|every week|once a week|weekly recap)"
+    action:
+      text: "Locked in. Sunday evening, your watchlist recap."
+  - match: "(urgent|only urgent|just when something|important only|as needed)"
+    action:
+      text: "Got it. I'll only ping when something is genuinely urgent (e.g. leaving your services in 7 days)."
+  - match: "(stop|don't|nothing|enough|nevermind)"
+    action:
+      text: "All good. I'll stay quiet on the watchlist."
+      close: true
+  - match: "(what|anything) (new|recent) (this week|recently|out there)"
+    action:
+      text: "Looking now — give me a sec."
+      start_skill: movie-recommendation
+patience:
+  initial_messages: 2
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context:
+  - streaming_services  # to know which services to watch
+  - genre_preferences   # to know what to alert on
+next_scenario: null
+tags: [companion, watchlist, memory-driven, low-pressure, opt-out-friendly]
