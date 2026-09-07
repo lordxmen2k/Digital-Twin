@@ -37,6 +37,7 @@ RUNNERS=(
     "run_reservoir_tests"
     "run_movie_skill_tests"
     "run_v45_tests"
+    "run_v46_tests"
 )
 
 TOTAL_PASS=0

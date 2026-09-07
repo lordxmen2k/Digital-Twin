@@ -75,15 +75,17 @@ class YamlParserTests(unittest.TestCase):
 
 
 class ScenarioLoaderTests(unittest.TestCase):
-    def test_load_all_11_scenarios(self):
+    def test_load_all_14_scenarios(self):
         # v4.3.0: 3 (beach_photo, out_with_friends, hiking_trails)
         # v4.4.0: +3 (proposal_planner, weekend_checkin, hobby_recall)
         # v4.5.0: +5 (sleep_schedule_drift, deep_work_guard,
         #             friend_checkin_drift, group_plan_wrangler,
         #             watchlist_curator)
+        # v4.6.0: +3 (post_event_followup, comparison_shopping_flow,
+        #             maintenance_schedule)
         count = load_all(SCENARIOS_DIR)
-        self.assertEqual(count, 11)
-        self.assertEqual(registry_size(), 11)
+        self.assertEqual(count, 14)
+        self.assertEqual(registry_size(), 14)
 
     def test_loaded_ids(self):
         load_all(SCENARIOS_DIR)
@@ -101,6 +103,10 @@ class ScenarioLoaderTests(unittest.TestCase):
         self.assertIsNotNone(get("friend_checkin_drift"))
         self.assertIsNotNone(get("group_plan_wrangler"))
         self.assertIsNotNone(get("watchlist_curator"))
+        # v4.6.0 additions
+        self.assertIsNotNone(get("post_event_followup"))
+        self.assertIsNotNone(get("comparison_shopping_flow"))
+        self.assertIsNotNone(get("maintenance_schedule"))
         self.assertIsNone(get("nonexistent_scenario"))
 
     def test_beach_photo_opening_passes_tone_check(self):

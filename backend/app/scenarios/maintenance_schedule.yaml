@@ -1,0 +1,67 @@
+scenario_id: maintenance_schedule
+version: 0.1.0
+description: >
+  The butler tracks stated recurring home/car maintenance (oil
+  change, filter swap, etc.) and surfaces a gentle reminder when
+  the next one is coming up. Items are stored in
+  user_preferences.maintenance_items as a JSON list. The butler
+  only nudges when a stated item is approaching or past due.
+  Pure content — no external service. NEVER a service booking,
+  NEVER a "find a shop" recommendation. Just a friend who
+  remembers you mentioned it.
+trigger:
+  match: regex
+  patterns:
+    # The chain trigger (timer-based, item approaching)
+    - "maintenance_schedule_chain"
+    # The user-stated trigger — adding a new item
+    - "((remind me to|don't let me forget|track) (the |my )?(oil change|filter|HVAC|tire rotation|brakes|battery|smoke alarm|detector|water filter|air filter))"
+    - "((i need to|i should|gotta|need to) (do|get|schedule) (the |my )?(oil change|filter|HVAC|tire rotation|brakes|battery|smoke alarm|detector|water filter|air filter))"
+    - "((every|each) (\d+) (months|days|weeks|miles))"
+    - "((remind|track) (me|this) (every|each) (\d+))"
+opening: |
+  Got it. I'll keep an eye on that and give you a heads up
+  when it's coming up. Want to add anything else, or are we
+  set for now?
+tone: |
+  Quiet, brief, no nagging. The butler is a maintenance
+  ledger, not a "did you do your chores?" app. NEVER "don't
+  forget" / "just a reminder" / "missed it" / "you're overdue"
+  / "I noticed you haven't" / "you should really." If the
+  user said "I'm doing it later today" the butler backs off
+  for 2 weeks. Tone check: must NOT contain "don't forget" /
+  "just a reminder" / "missed" / "overdue" / "haven't" /
+  "I noticed" / "you should."
+branches:
+  - match: "(yes|yeah|sure|add|another|one more)"
+    action:
+      text: "Sure. What's the next one?"
+  - match: "(no|nope|that's it|we're good|that's all|nothing else)"
+    action:
+      text: "Got it. I'll surface things as they come up."
+      close: true
+  - match: "(i'll (do|get) it|doing it|on it|got it|sorted)"
+    action:
+      text: "Sounds good. I'll back off for a couple weeks."
+      close: true
+  - match: "(cancel|remove|delete|stop tracking)"
+    action:
+      text: "Got it. Removed from the list."
+      close: true
+patience:
+  initial_messages: 1
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags:
+  - companion
+  - maintenance
+  - gentle-reminder
+  - opt-out-friendly
+  - no-nag

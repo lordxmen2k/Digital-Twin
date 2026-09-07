@@ -1,0 +1,63 @@
+scenario_id: post_event_followup
+version: 0.1.0
+description: >
+  After a mentioned event (dinner, trip, hangout) the butler
+  offers to send a thank-you or recap message to the people
+  involved. Chained from group_plan_wrangler at +7 days and
+  from any "we just got back from" / "we just had" mention.
+  Tone: a friend who remembers, not a secretary.
+trigger:
+  match: regex
+  patterns:
+    # The chain trigger (timer-based, not user-stated)
+    - "post_event_followup_chain"
+    # The user-stated trigger
+    - "((we|i|they) (just|finally) (got back|got home|wrapped up|left|had) (from|that|the))"
+    - "(back from|just back from) (the |our |a )?(dinner|trip|hangout|wedding|party|event|concert|show|game)"
+    - "((had|hosted|threw|went to) (a |the |an )?(\w+ )?(dinner|hangout|party|wedding|birthday|bbq|get-together))"
+    - "(just|finally) (saw|met up with|hung out with|got together with) (\w+)"
+opening: |
+  Hope that went well. If you'd like, I can put together a quick
+  thank-you or recap message — or just a "good to see you" note
+  for whoever you want. Want me to draft something?
+tone: |
+  Warm, brief, NOT a "congratulations on your event" bot. The
+  butler is offering a small, useful service (saves the user
+  from writing it themselves at 11pm). NEVER "I hope you had
+  a great time" / "looking forward to next time" / "let me know
+  if I can be of further assistance." Tone check: must NOT
+  contain "hope you" / "looking forward" / "further assistance" /
+  "don't hesitate" / "please let me know."
+branches:
+  - match: "(yes|yeah|sure|please|draft|go for it)"
+    action:
+      text: "Here are 2 drafts you can edit and send:\n\n  1. Quick thank-you: '[DRAFT_THANKS]'\n\n  2. 'Good to see you': '[DRAFT_RECAP]'\n\nWant me to tailor one for a specific person?"
+  - match: "(no|nope|i'm good|no thanks|skip it)"
+    action:
+      text: "All good. No message needed."
+      close: true
+  - match: "(just for \\w+|for (mom|dad|sister|brother|partner|wife|husband|friend))"
+    action:
+      text: "Got it. Here's a draft for them: '[DRAFT_NAMED]' — edit and send when ready."
+  - match: "(wait|hold on|let me think|i'll do it later)"
+    action:
+      text: "Sure. Just say the word when you're ready."
+      close: true
+patience:
+  initial_messages: 1
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags:
+  - companion
+  - followup
+  - post-event
+  - message-drafting
+  - opt-out-friendly
+  - chains-from-group-plan-wrangler

@@ -4,6 +4,103 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.6.0] - 2026-09-07 — LearnedSkill prompt-rewriter wired + 3 more companion entries
+
+### Big-picture
+
+v4.6.0 closes the LearnedSkill loop: in v4.5.0 the per-user patch
+was generated and stored but not yet applied at LLM-invocation
+time. v4.6.0 wires the prompt-rewriter into `skill_runner.run()`,
+so the next time a user invokes a skill they have a patch for,
+their per-user taste (prefer / avoid / tone) shows up in the
+LLM prompt as a soft preference layer — not an override of the
+base skill.
+
+Plus 3 new companion reservoir entries (total 14):
+- **`post_event_followup`** — chains from `group_plan_wrangler`
+  at +7 days. Offers to draft a thank-you or "good to see you"
+  message after a mentioned event. No nagging, no follow-up loop.
+- **`comparison_shopping_flow`** — when the user names 2-3 products
+  they're deciding between, the butler helps them think it
+  through with a frame (NOT a verdict). Strict no-recommendation
+  tone rule.
+- **`maintenance_schedule`** — gentle reminders for stated
+  recurring home/car maintenance (oil change, filter swap, etc.)
+  Items stored in `user_preferences.maintenance_items`. The
+  butler is a maintenance ledger, not a chores app.
+
+### What landed
+
+**1 new module:**
+- `backend/app/services/learned_skill_prompts.py` — the
+  pure-function prompt-rewriter. Combines base skill body with
+  per-user patch. Drops safety sentinels. Caps prompt size.
+  Renders prefer/avoid/tone blocks. (200 lines, fully tested.)
+
+**3 new reservoir entries** (total 14):
+- `backend/app/scenarios/post_event_followup.yaml`
+- `backend/app/scenarios/comparison_shopping_flow.yaml`
+- `backend/app/scenarios/maintenance_schedule.yaml`
+
+**1 new migration:**
+- `20260915_0006_learned_skill_wiring.py` — adds 3 columns:
+  - `learned_skill_patches.prompt_overrides` (JSONB) — the
+    structured per-user prompt-rewriter overrides
+  - `user_preferences.maintenance_items` (JSONB) — for the
+    maintenance-schedule scenario
+  - `user_preferences.shopping_comparisons` (JSONB) — for the
+    comparison-shopping-flow scenario (future use; the v4.6.0
+    entry is pure content)
+
+**Skill runner wiring:**
+- `SkillResult` got 2 new fields: `learned_skill_applied: bool`
+  and `learned_skill_safety_violation: bool`
+- `run()` got a new optional param: `learned_skill_patch:
+  LearnedSkillPatch | None = None`
+- When the patch is provided, `_build_augmented_system_prompt`
+  applies the prompt-rewriter AFTER sanitization. The base skill
+  body is NEVER replaced. Safety sentinels in the patch are
+  dropped silently + logged at WARNING level.
+- `LearnedSkillPatch` dataclass got a new optional field:
+  `prompt_overrides: dict[str, Any] | None = None`. Backward
+  compatible with v4.5.0 patches that don't have it.
+
+**Test count:**
+- 2 new test files (`test_learned_skill_wiring.py` 25 tests +
+  `test_v46_entries.py` 35 tests = 60 new tests)
+- 1 new test runner (`run_v46_tests.py`)
+- Updated `test_reservoir.py` (11→14 scenarios)
+- Updated `test_v45_entries.py` (11→14 in registry)
+- Updated `test_skill_runner.py` to pre-load the new modules
+  via `_load` (otherwise the runner's new imports fail under
+  the importlib + sys.modules pattern)
+- Updated `run_all.sh` to include `run_v46_tests`
+
+**Test totals:** 642 unit + 63 e2e = **705 checks** (was 582
+unit + 63 e2e = 645 in v4.5.0; 60 new unit tests, 0 e2e change).
+
+### Migration
+
+```bash
+alembic upgrade head
+```
+
+No data backfill required. The new columns are all nullable.
+
+### What's deferred to v4.7.0
+
+The **secure credentials page** is a separate, larger release.
+The user wants to be able to paste API keys for paid services
+(Spotify, Strava, Notion, Todoist, Pocket, etc.) and have the
+twin build skill flows on top of them. v4.6.0 is the small
+focused release (LearnedSkill wiring + 3 companion entries);
+v4.7.0 will be the credentials vault + 3-5 integration skills.
+
+The 5 first integrations for v4.7.0 are locked in:
+**Spotify, Strava, Notion, Todoist, Pocket**. All have stable
+personal-token auth, all unlock multiple v5.x scenarios, all
+well-documented public APIs.
+
 ## [4.5.0] - 2026-09-07 — Companion entries + LearnedSkill primitive
 
 ### Big-picture

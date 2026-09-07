@@ -35,14 +35,17 @@ class V45LoaderTests(unittest.TestCase):
     def setUp(self):
         load_all(SCENARIOS_DIR)
 
-    def test_load_all_11_scenarios(self):
+    def test_load_all_14_scenarios_in_registry(self):
         # v4.3.0: 3 (beach_photo, out_with_friends, hiking_trails)
         # v4.4.0: +3 (proposal_planner, weekend_checkin, hobby_recall)
         # v4.5.0: +5 (sleep_schedule_drift, deep_work_guard,
         #             friend_checkin_drift, group_plan_wrangler,
         #             watchlist_curator)
+        # v4.6.0: +3 (post_event_followup, comparison_shopping_flow,
+        #             maintenance_schedule) — counted in the
+        #             registry_size() but not part of v4.5.0's set
         count = registry_size()
-        self.assertEqual(count, 11)
+        self.assertEqual(count, 14)
 
     def test_v45_entries_loaded(self):
         self.assertIsNotNone(get("sleep_schedule_drift"))
