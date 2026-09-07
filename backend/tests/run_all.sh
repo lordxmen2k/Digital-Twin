@@ -34,6 +34,7 @@ RUNNERS=(
     "run_pings_tests"
     "run_skill_foundation_tests"
     "run_v42_tests"
+    "run_reservoir_tests"
 )
 
 TOTAL_PASS=0
