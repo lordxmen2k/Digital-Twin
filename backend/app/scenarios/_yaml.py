@@ -247,6 +247,8 @@ def _coerce(value: str) -> Any:
     v = value.strip()
     if not v:
         return ""
+    # Strip inline comments (only outside of quotes)
+    v = _strip_inline_comment(v)
     # Quoted strings
     if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
         return v[1:-1]
@@ -270,3 +272,21 @@ def _coerce(value: str) -> Any:
         pass
     # Plain string
     return v
+
+
+def _strip_inline_comment(value: str) -> str:
+    """Strip a `# comment` from the end of a value, respecting quotes."""
+    in_quote: str | None = None
+    for i, ch in enumerate(value):
+        if in_quote:
+            if ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            continue
+        if ch == "#":
+            # Check the char before — if it's a space, this is a comment
+            if i == 0 or value[i - 1] == " ":
+                return value[:i].rstrip()
+    return value

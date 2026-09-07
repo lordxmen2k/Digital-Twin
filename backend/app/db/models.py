@@ -119,6 +119,15 @@ class Twin(Base):
     body_fit_pref: Mapped[str | None] = mapped_column(String(20), nullable=True)
     body_favorite_pieces: Mapped[list[str]] = mapped_column(JSONB, default=list)
 
+    # v4.4.0 entertainment + rideshare (3 new columns).
+    # movie-recommendation skill reads streaming_services + genre_preferences.
+    # mature_content is the explicit opt-in for NC-17 / adult content.
+    # rideshare_preference is referenced by the out_with_friends scenario.
+    streaming_services: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    genre_preferences: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    mature_content: Mapped[bool] = mapped_column(Boolean, default=False)
+    rideshare_preference: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
     # Stats
     total_messages: Mapped[int] = mapped_column(Integer, default=0)
     total_conversations: Mapped[int] = mapped_column(Integer, default=0)
