@@ -4,6 +4,117 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.0.0] - 2026-09-07 — User-stated facts + 5 pure-content scenarios
+
+### Big-picture
+
+v5.0.0 ships the **user_stated_facts** primitive — the storage
+layer that unlocks 5 more pure-content reservoir scenarios
+WITHOUT requiring any external API. The user reports the data
+(bill due dates, birthdays, return windows, trip dates, large
+purchases) and the butler organizes it into the scenarios that
+help later.
+
+This is the v5.0 of the v4.x architecture — the "butler becomes
+a real companion" era is now mature enough that the user can
+hand the butler the keys to the household (literally, in
+v4.7.0's case) and the butler keeps track of everything that
+matters.
+
+### What landed
+
+**1 new module:**
+- `backend/app/services/user_stated_facts.py` — the
+  `UserFact` dataclass + pure validators + the
+  `InMemoryFactStore` (mirrors the credentials vault
+  pattern). 49 unit tests covering: key/value/source
+  validation, expiration, rendering for prompts, namespace
+  grouping, multi-user isolation, scenario integration
+  (bill_due, birthday, warranty).
+
+**5 new reservoir entries** (total 19, was 14 in v4.6.0):
+- `trip_packing_list.yaml` — destination + length → packing
+  list; pure content
+- `bill_due_reminder.yaml` — bill + due day → nudge a few
+  days before; no nag
+- `warranty_return_window.yaml` — purchase + return
+  deadline → flag before it closes; no pressure
+- `birthday_gift_lead_time.yaml` — birthday + recipient →
+  gift-idea flow with shipping lead time; no
+  recommendation
+- `purchase_cooldown_scenario.yaml` — discretionary
+  purchase → 24-72h "still want this?" check-in; not
+  financial advice. Pairs with the existing
+  `large-purchase-cooldown` SKILL (which is the opt-in
+  "I want to be more deliberate" path); this is the
+  natural-language entry point.
+
+**1 new migration (0008):**
+- `user_stated_facts` table: per-(user, fact_key) JSONB
+  value with source, source_turn_id, created_at,
+  last_confirmed_at, expires_at
+- 3 indexes (user_id, user_id+fact_key, expires_at)
+- All nullable; no data backfill required
+
+**1 new HTTP API:**
+- `GET /api/facts` (list, optional ?namespace=bills filter)
+- `POST /api/facts` (create or update; same fact_key on
+  the same user is an upsert)
+- `DELETE /api/facts/{id}` (the user can delete any of
+  their own facts; the butler never deletes on the user's
+  behalf)
+
+**1 new frontend page:**
+- `/settings/facts` ("Things you've told me") — lists all
+  facts grouped by namespace, with Add / Forget buttons
+- Help & FAQ section (10 Q&As covering what facts are, how
+  the butler uses them, multi-user isolation, etc.)
+- Also updated `/settings/credentials` to add a Help &
+  FAQ section (10 Q&As covering what credentials are, how
+  the vault works, OAuth roadmap, etc.)
+
+**New test files:**
+- `test_user_stated_facts.py` — 49 tests (pure + store)
+- `test_v50_entries.py` — 23 tests (loader, tone, triggers,
+  patience, tags, branches)
+- `run_v50_tests.py` — new runner
+
+**Updated existing tests:**
+- `test_reservoir.py` — 14 → 19 scenarios
+- `test_v45_entries.py` — 14 → 19
+- `test_v46_entries.py` — 14 → 19
+- `run_all.sh` — added `run_v50_tests`
+
+**Test totals:** 781 unit + 63 e2e = **844 checks** (was
+709 + 63 = 772 in v4.7.0; 72 new unit tests, 0 e2e change).
+
+### Migration
+
+```bash
+alembic upgrade head
+```
+
+No data backfill required. The new table is empty by default
+— facts are created on first user mention.
+
+### What's still on the v5.x roadmap
+
+- **OAuth dance** for the 3 services that don't support
+  personal tokens (Spotify, Strava, Pocket). Deferred to
+  v5.1.
+- **Postgres-backed stores** for credentials + facts (v5.1
+  for multi-user installs).
+- **The 15 scenarios originally tagged "API-dependent"** in
+  the v4.6.0 roadmap — all of them now ship as pure-content
+  scenarios in v5.0.0 because the user supplies the data
+  (e.g. "my flight is at 3pm tomorrow" is enough for the
+  butler to set a reminder; no live flight API needed for
+  v5.0).
+- **Soft auto-detect of facts** — v5.1 will store
+  low-risk facts (recurring dates, names) without
+  prompting. v5.0 always asks "want me to remember that?"
+  before storing.
+
 ## [4.7.0] - 2026-09-07 — Secure credentials page + 5 integration skills
 
 ### Big-picture
