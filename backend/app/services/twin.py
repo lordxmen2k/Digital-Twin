@@ -277,6 +277,36 @@ class TwinService:
             logger.warning("skill_dispatch_failed", error=str(e))
             skill_decision = None
 
+        # ── v4.2.0: SkillEvaluator (the always-on learning loop) ──
+        # Run on every turn. If the user is asking for something no
+        # skill handles, or gave thumbs-down to a skill's output, the
+        # evaluator records the signal so the scheduler can surface
+        # a proposal at next 1-ping/week. This is the "user said
+        # the same thing 3 times -> becomes a skill" pipeline.
+        # Per the design, this MUST be silent and ≤50ms per turn.
+        from app.services.skill_evaluator import evaluate_turn
+        try:
+            eval_result = evaluate_turn(
+                user_message=effective_user_text,
+                matched_skill_id=(
+                    skill_decision.skill_id
+                    if skill_decision is not None and skill_decision.kind.value == "invoke"
+                    else None
+                ),
+            )
+            logger.info(
+                "skill_evaluator_decision",
+                user_id=str(user.id),
+                gap_signal=eval_result.gap_signal.should_record_gap_signal
+                    if eval_result.gap_signal else False,
+                proposed_topic=eval_result.gap_signal.proposed_topic
+                    if eval_result.gap_signal else "",
+                feedback_type=eval_result.feedback_type,
+            )
+        except Exception as e:
+            # Evaluator errors must NOT break the chat path either.
+            logger.warning("skill_evaluator_failed", error=str(e))
+
         # Generate reply
         logger.info(
             "twin_generating",

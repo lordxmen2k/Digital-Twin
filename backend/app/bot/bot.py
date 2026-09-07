@@ -176,6 +176,12 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("journal", cmd_journal))
         self._app.add_handler(CommandHandler("journal_browse", cmd_journal_browse))
         self._app.add_handler(CommandHandler("journal_settings", cmd_journal_settings))
+        # v4.2.0: tasks, proactive flows, skill feedback, skill proposals, goals
+        self._app.add_handler(CommandHandler("tasks", self._cmd_tasks))
+        self._app.add_handler(CommandHandler("flows", self._cmd_flows))
+        self._app.add_handler(CommandHandler("goals", self._cmd_goals))
+        self._app.add_handler(CommandHandler("skill_proposals", self._cmd_skill_proposals))
+        self._app.add_handler(CommandHandler("morning_brief", self._cmd_morning_brief))
         # Voice and text messages
         self._app.add_handler(MessageHandler(filters.VOICE, self._on_voice))
         self._app.add_handler(MessageHandler(filters.AUDIO, self._on_voice))
@@ -382,7 +388,12 @@ class TelegramBot:
             "⚙️ *Settings*\n\n"
             "/voice — change my voice\n"
             "/memory — see what I remember\n"
-            "/forget — wipe last conversation\n\n"
+            "/forget — wipe last conversation\n"
+            "/tasks — background tasks (v4.2)\n"
+            "/flows — proactive reminders (v4.2)\n"
+            "/goals — life goals (v4.2)\n"
+            "/skill_proposals — proposed skills (v4.2)\n"
+            "/morning_brief — get today's brief (v4.2)\n\n"
             "_More settings coming soon._",
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -798,6 +809,180 @@ async def run_bot() -> None:
             pass
         finally:
             await bot.stop()
+
+    # ── v4.2.0: tasks, proactive flows, goals, skill proposals, morning brief ──
+
+    async def _cmd_tasks(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """List the user's background tasks (v4.2.0)."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user or not user.onboarding_completed:
+                return
+            # Lazy import to avoid circulars
+            from app.db.models import Task as TaskModel
+            from sqlalchemy import select
+            rows = (await db.execute(
+                select(TaskModel).where(
+                    TaskModel.user_id == user.id
+                ).order_by(TaskModel.created_at.desc()).limit(5)
+            )).scalars().all()
+            if not rows:
+                await update.effective_chat.send_message(
+                    "📋 No background tasks right now. The butler can run long jobs "
+                    "if you ask nicely. (e.g. \"help me plan a trip to Japan\")",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
+                return
+            lines = ["📋 *Your background tasks*\n"]
+            for t in rows:
+                state_emoji = {
+                    "pending": "⏳", "running": "🏃", "awaiting_user": "❓",
+                    "done": "✅", "failed": "❌", "cancelled": "🚫", "expired": "⏱️",
+                }.get(t.state, "❔")
+                lines.append(f"{state_emoji} `{t.skill_id}` — {t.state}")
+                if t.error:
+                    lines.append(f"  _{t.error[:60]}_")
+            lines.append("\nUse `/tasks cancel <id>` to cancel one. (Max 1 active at a time.)")
+            await update.effective_chat.send_message(
+                "\n".join(lines), parse_mode=ParseMode.MARKDOWN
+            )
+
+    async def _cmd_flows(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """List active proactive flows (v4.2.0)."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user or not user.onboarding_completed:
+                return
+            from app.db.models import ProactiveFlow
+            from sqlalchemy import select
+            rows = (await db.execute(
+                select(ProactiveFlow).where(
+                    ProactiveFlow.user_id == user.id,
+                    ProactiveFlow.state.notin_(["done", "expired", "cancelled"]),
+                ).order_by(ProactiveFlow.created_at.desc()).limit(5)
+            )).scalars().all()
+            if not rows:
+                await update.effective_chat.send_message(
+                    "🌊 No active reminders right now. The butler only nudges you "
+                    "if you mentioned an event or asked something we couldn't fully answer.",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
+                return
+            lines = ["🌊 *Active reminders*\n"]
+            for f in rows:
+                lines.append(f"• `{f.trigger}` — {f.state} ({f.messages_sent} sent)")
+            lines.append("\nUse `/flows pause` to mute all.")
+            await update.effective_chat.send_message(
+                "\n".join(lines), parse_mode=ParseMode.MARKDOWN
+            )
+
+    async def _cmd_goals(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """List active life goals (v4.2.0)."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user or not user.onboarding_completed:
+                return
+            from app.db.models import Goal
+            from sqlalchemy import select
+            rows = (await db.execute(
+                select(Goal).where(
+                    Goal.user_id == user.id,
+                    Goal.state == "active",
+                ).order_by(Goal.created_at.desc()).limit(10)
+            )).scalars().all()
+            if not rows:
+                await update.effective_chat.send_message(
+                    "🎯 *No goals yet.*\n\n"
+                    "If you tell me something like \"I want to run a 5k this year\" "
+                    "or \"I want to learn to bake bread\", I'll track it for you.\n\n"
+                    "Use `/goals add <title>` to set one. (Optional, butler doesn't snitch.)",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
+                return
+            lines = ["🎯 *Your active goals*\n"]
+            for g in rows:
+                lines.append(f"• {g.title}")
+                if g.why_matters:
+                    lines.append(f"  _{g.why_matters[:80]}_")
+            lines.append("\nAdd: `/goals add <title>`. Done: `/goals done <id>`.")
+            await update.effective_chat.send_message(
+                "\n".join(lines), parse_mode=ParseMode.MARKDOWN
+            )
+
+    async def _cmd_skill_proposals(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """List pending skill proposals (v4.2.0)."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user or not user.onboarding_completed:
+                return
+            from app.db.models import SkillProposal
+            from sqlalchemy import select
+            rows = (await db.execute(
+                select(SkillProposal).where(
+                    SkillProposal.user_id == user.id,
+                    SkillProposal.state == "pending",
+                ).order_by(SkillProposal.created_at.desc()).limit(5)
+            )).scalars().all()
+            if not rows:
+                await update.effective_chat.send_message(
+                    "💡 No skill proposals right now. If you find yourself asking the "
+                    "same thing 3+ times, I'll quietly notice and offer to add a skill.",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
+                return
+            lines = ["💡 *Pending skill proposals*\n"]
+            for p in rows:
+                lines.append(f"• _{p.rationale[:100]}_")
+                if p.diff_text:
+                    lines.append(f"  (Has changes — review before accepting)")
+            lines.append("\nReview at /settings/proposals. Max 3 new skills per month.")
+            await update.effective_chat.send_message(
+                "\n".join(lines), parse_mode=ParseMode.MARKDOWN
+            )
+
+    async def _cmd_morning_brief(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Generate today's morning brief on demand (v4.2.0)."""
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            if not user or not user.onboarding_completed:
+                return
+        # Compose the 3 bullets from the user's data
+        from app.db.models import Goal, ProactiveFlow
+        from sqlalchemy import select
+        from datetime import datetime, timezone
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, update.effective_user.id)
+            goals = (await db.execute(
+                select(Goal).where(Goal.user_id == user.id, Goal.state == "active").limit(3)
+            )).scalars().all()
+            flows = (await db.execute(
+                select(ProactiveFlow).where(
+                    ProactiveFlow.user_id == user.id,
+                    ProactiveFlow.state.in_(["asked", "responded", "skill_triggered"]),
+                ).limit(3)
+            )).scalars().all()
+        # Compose the brief
+        bullets = []
+        # 1. Plate (goals + flows)
+        plate_items = []
+        if goals:
+            plate_items.append(f"🎯 {goals[0].title}")
+        if flows:
+            plate_items.append(f"📅 {flows[0].trigger}")
+        if not plate_items:
+            plate_items = ["Nothing on the calendar today."]
+        bullets.append(f"• {plate_items[0]}")
+        # 2. Focus (from first goal, or generic)
+        if goals and len(goals) > 1:
+            bullets.append(f"• Focus: {goals[1].title}")
+        else:
+            bullets.append("• Focus: a small step counts as a big step today.")
+        # 3. Closing
+        bullets.append("• You've got this.")
+        await update.effective_chat.send_message(
+            "🌅 *Your morning brief*\n\n" + "\n".join(bullets),
+            parse_mode=ParseMode.MARKDOWN,
+        )
 
 
 if __name__ == "__main__":
