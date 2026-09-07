@@ -556,4 +556,78 @@ code-level debugging.
   full happy path. Catches the "missing import" class of bug forever.
 - **Apache 2.0 license file** (`LICENSE`): Standard Apache boilerplate,
   Copyright 2026 Tico Internet LLC.
-- **MVP spec** (`docs/MVP_SPEC.md`)
+- **MVP spec** (`docs/MVP_SPEC.md`): 17 phases of build order, definition
+  of done, cut list of features NOT in MVP.
+- **Migration runbook** (`backend/MIGRATIONS.md`): How to use Alembic,
+  common workflows for adding migrations.
+- **Versioned zips**: Every release is a `twin_project-vX.Y.Z.zip`. UI shows
+  the version in the top nav. `bash /workspace/scripts/build_zip.sh` to
+  build.
+
+### Changed
+- Database schema is now Alembic-managed. Old `init_db()` runtime schema
+  creation is deprecated (still runs at startup to enable pgvector, but
+  doesn't touch tables).
+- All `api()` calls in frontend now go through the shared `api-client.ts`
+  for consistent error handling.
+- Frontend settings pages use manual save buttons (no autosave on
+  answers) to prevent the dirty-answers banner from spamming on every
+  keystroke.
+- `POST /api/auth/login` and `POST /api/auth/signup` use a single shared
+  cookie set helper.
+- Backend `init_db()` no longer creates tables. Tables are managed by
+  Alembic.
+- `JWT_SECRET` is now a hard requirement in production (no `CHANGE_ME`
+  placeholder accepted; env loader logs a warning if it's the default).
+
+### Security
+- All API endpoints (except `/api/auth/*`, `/api/onboarding/*`, `/health`,
+  `/api/services/status`, `/privacy`, `/status`) require a valid JWT cookie.
+- Refresh tokens are stored hashed in the DB. Logging out revokes the
+  specific refresh token used.
+- Passwords are hashed with bcrypt (12 rounds). 72-byte password limit
+  handled defensively (truncate, not error).
+- SQLAlchemy `selectinload` used for `user.twin` to avoid lazy-load
+  errors in async context.
+
+### Removed
+- passlib (had incompatibility with bcrypt 4.x). Replaced with direct
+  bcrypt usage.
+- Schema-creating `init_db()` body (moved to Alembic).
+- "Test a real conversation" CLI script (was a hack; not needed in MVP).
+
+## [0.5.x] - 2026-08/09 - Pre-MVP
+
+Initial prototype. Working but with many rough edges. See git history
+for the full progression. Key milestones:
+
+- 0.4.0: Initial auth + settings (with bugs)
+- 0.5.0: Auth fixes, /help page, editable persona
+- 0.5.1: Removed personal info from shipped files
+- 0.5.2-0.5.9: Persona editor refinements (pills, dirty-answers banner,
+  manual save button)
+
+Pre-0.4.0 versions are not tracked.
+
+---
+
+## Versioning
+
+This project uses [Semantic Versioning](https://semver.org/):
+- MAJOR: breaking changes
+- MINOR: new features, backwards-compatible
+- PATCH: bug fixes
+
+## How to upgrade
+
+Within the 1.x line, all upgrades are backwards-compatible. To upgrade
+from any previous 1.x:
+
+```bash
+cd /path/to/twin_project
+git pull
+bash scripts/start_dev.sh
+```
+
+The Alembic migration will run automatically on backend startup.
+
