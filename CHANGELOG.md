@@ -4,6 +4,95 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.5.0] - 2026-09-07 — v3.5 MCP server + A2A capability manifest
+
+### What's new
+
+The Digital Twin backend exposes a **Model Context Protocol
+(MCP) server** that other agents on the user's own machine
+can call. The user can plug their twin into Claude Desktop,
+Cursor, Continue.dev, Aider, or any other MCP-aware tool.
+
+A **`.well-known/agent.json`** manifest describes the twin's
+capabilities for Agent-to-Agent (A2A) discovery.
+
+### The 5 hard constraints (all tested)
+
+1. **Localhost-only binding. Always.**
+   - Default `MCP_HOST=127.0.0.1`, port 8765
+   - The server **refuses to start** on `0.0.0.0` or any LAN IP
+   - Startup self-check verifies the bind succeeded on a
+     loopback interface
+   - `test_constraint_1_*` enforces all of the above
+
+2. **No service tokens. Ever.**
+   - The MCP layer uses ONLY the user's existing HttpOnly
+     cookie JWT
+   - No `MCP_API_KEY` env var is read (tested by
+     `test_constraint_2_no_mcp_api_key_env_read`)
+   - No `Authorization: Bearer` header is accepted
+   - The capability is per-client, expires 24h, revocable
+
+3. **No cross-user routing. The MCP server is per-process.**
+   - The server only knows the one user the backend belongs to
+   - MCP tools take a `User` object, not a `user_id` parameter
+     (tested by `test_constraint_3_no_user_id_param_in_mcp_tools`)
+
+4. **Tool allowlist, not deny-list. Exactly 6 tools.**
+   - `send_message`, `search_memories`, `get_persona`,
+     `generate_image`, `list_conversations`, `export`
+   - The user can disable any of them per-user
+   - `delete_account`, `read_refresh_tokens`, `change_password`,
+     `update_email`, `export_tokens` are FORBIDDEN (in the
+     allowlist decorator, not just a comment)
+
+5. **`.well-known/agent.json` is honest.**
+   - Lists exactly the 6 tools
+   - Includes the privacy section with localhost bind + no
+     service tokens + no cross-user routing
+   - Includes the ETHICS.md link
+   - Endpoint URL is `http://localhost:8000/mcp` (not the LAN IP)
+
+### How to use
+
+`/settings/mcp` shows the bind address and the 6 tools
+(enable/disable individually). The capability-grant flow is
+exposed at `POST /api/mcp/grant` (the user visits a URL in
+their browser to set a 24h capability cookie scoped to a
+specific MCP client).
+
+### Files added
+- `docs/DESIGN_V3_5_MCP.md` (8.5KB) — the design note
+- `backend/app/services/mcp_server.py` (4.1KB) — bind + config
+- `backend/app/services/mcp_tools.py` (17KB) — 6 tool impls
+  + manifest
+- `backend/app/core/mcp_auth.py` (4.6KB) — cookie signing,
+  per-user disable check
+- `backend/app/api/mcp.py` (9.3KB) — HTTP endpoints
+- `backend/migrations/versions/20260912_0001_mcp.py` (1.2KB) —
+  schema for per-user disabled tools
+- `backend/tests/test_mcp.py` (16.3KB) — 30 unit tests
+- `backend/tests/run_mcp_tests.py` (1.2KB) — pure-Python runner
+- `frontend/app/settings/mcp/page.tsx` (7.2KB) — the page
+
+### Files changed
+- `backend/app/db/models.py` — add `mcp_disabled_tools` column
+- `backend/app/main.py` — wire the router
+- `backend/tests/test_smoke.py` — add 10 API smoke tests
+- `frontend/app/settings/page.tsx` — add "MCP" StatusCard
+
+### Tests
+- 186 unit tests pass total: 16 + 27 + 20 + 25 + 23 + 45 + 30
+- 10 new smoke tests
+- 30 new hard-guard tests for the 5 constraints
+- Any future PR that tries to:
+  - Add a 7th tool (test_constraint_4_six_tools_only fails)
+  - Add `MCP_API_KEY` env read (test_constraint_2_no_mcp_api_key_env_read fails)
+  - Add `user_id` param to an MCP tool (test_constraint_3 fails)
+  - Change `DEFAULT_MCP_HOST` (test_constraint_1 fails)
+  - Add a forbidden tool to the manifest (test_constraint_5 fails)
+  ...fails the test suite before merge.
+
 ## [3.4.0] - 2026-09-07 — v3.4 Multi-modal memory (image attachments)
 
 ### What's new

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth, api } from "../api-client";
-import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen, Paperclip } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen, Paperclip, Plug } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -52,6 +52,15 @@ type AttachmentStats = {
   percentage: number;
 };
 
+type McpStatus = {
+  bind_address: string;
+  bind_port: number;
+  available_tools: string[];
+  disabled_tools: string[];
+  forbidden_tools: string[];
+  manifest_url: string;
+};
+
 function capitalize(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -73,6 +82,7 @@ export default function SettingsOverview() {
   const [personaMode, setPersonaMode] = useState<string | null>(null);
   const [journal, setJournal] = useState<Journal | null>(null);
   const [attachmentStats, setAttachmentStats] = useState<AttachmentStats | null>(null);
+  const [mcp, setMcp] = useState<McpStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -119,6 +129,12 @@ export default function SettingsOverview() {
             setAttachmentStats(a);
           } catch {
             // attachment stats not available
+          }
+          try {
+            const m = await api<McpStatus>("/api/mcp/status");
+            setMcp(m);
+          } catch {
+            // mcp not available
           }
         }
       } finally {
@@ -211,6 +227,13 @@ export default function SettingsOverview() {
                   : "No attachments"
               }
               href="/settings/memories"
+            />
+            <StatusCard
+              icon={Plug}
+              label="MCP"
+              value={mcp ? `${mcp.available_tools.length} tools` : "—"}
+              hint={mcp ? `Bound to ${mcp.bind_address}` : "Localhost only"}
+              href="/settings/mcp"
             />
             <StatusCard
               icon={Mic}

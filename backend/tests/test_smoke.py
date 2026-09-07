@@ -1131,3 +1131,142 @@ async def test_attachment_serve_requires_auth(client):
 async def test_attachment_stats_requires_auth(client):
     r = await client.get("/api/memories/attachment/stats")
     assert r.status_code in (401, 403)
+
+
+# ---------------------------------------------------------------------------
+# v3.5.0 — MCP smoke tests
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_mcp_manifest_public(client):
+    """The /.well-known/agent.json manifest is public within localhost.
+    No auth required."""
+    r = await client.get("/.well-known/agent.json")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["name"] == "Digital Twin"
+    assert data["privacy"]["local_only"] is True
+    assert data["privacy"]["bind_address"] == "127.0.0.1"
+
+
+@pytest.mark.asyncio
+async def test_mcp_manifest_endpoint_also_works(client):
+    r = await client.get("/api/mcp/manifest")
+    assert r.status_code == 200
+    data = r.json()
+    assert len(data["tools"]) == 6
+
+
+@pytest.mark.asyncio
+async def test_mcp_status_requires_auth(client):
+    r = await client.get("/api/mcp/status")
+    assert r.status_code in (401, 403)
+
+
+@pytest.mark.asyncio
+async def test_mcp_status_authenticated(client, fresh_user_email):
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/mcp/status")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["bind_address"] == "127.0.0.1"
+    assert len(data["available_tools"]) == 6
+    assert "delete_account" in data["forbidden_tools"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_grant_then_revoke(client, fresh_user_email):
+    """Granting a capability should set a cookie. Revoking clears it."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/mcp/grant", json={"client": "test-client"})
+    assert r.status_code == 200
+    # The capability cookie should be set
+    assert "twin_mcp_capability" in r.cookies or any(
+        "twin_mcp_capability" in c for c in r.headers.get("set-cookie", "").split("; ")
+    )
+    r = await client.post("/api/mcp/revoke")
+    assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_mcp_call_unknown_tool(client, fresh_user_email):
+    """Calling a tool that doesn't exist should return an error,
+    not crash."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/mcp/call", json={"tool": "nonexistent_tool"})
+    # Either 200 with error in body, or 4xx — both are acceptable
+    if r.status_code == 200:
+        assert "error" in r.json()
+    else:
+        assert r.status_code in (400, 404)
+
+
+@pytest.mark.asyncio
+async def test_mcp_call_forbidden_tool(client, fresh_user_email):
+    """Calling a forbidden tool (delete_account) should always fail."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/mcp/call", json={"tool": "delete_account"})
+    if r.status_code == 200:
+        assert "forbidden" in r.json().get("error", "").lower() or "unknown" in r.json().get("error", "").lower()
+    else:
+        assert r.status_code in (400, 404)
+
+
+@pytest.mark.asyncio
+async def test_mcp_disable_then_enable_tool(client, fresh_user_email):
+    """Disabling a tool should remove it from the available list."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/mcp/tools/disable", json={"tool": "generate_image"})
+    assert r.status_code == 200
+    assert "generate_image" in r.json()["all_disabled"]
+    r = await client.get("/api/mcp/status")
+    assert "generate_image" not in r.json()["available_tools"]
+    # Re-enable
+    r = await client.post("/api/mcp/tools/enable", json={"tool": "generate_image"})
+    assert r.status_code == 200
+    r = await client.get("/api/mcp/status")
+    assert "generate_image" in r.json()["available_tools"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_grant_rejects_invalid_client_name(client, fresh_user_email):
+    """Client names with weird characters should be rejected."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    # Empty
+    r = await client.post("/api/mcp/grant", json={"client": ""})
+    assert r.status_code == 400
+    # With special chars
+    r = await client.post("/api/mcp/grant", json={"client": "bad name!"})
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_mcp_grant_rejects_forbidden_tool(client, fresh_user_email):
+    """A grant request that includes a forbidden tool should be rejected."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/mcp/grant", json={
+        "client": "attacker",
+        "tools": ["send_message", "delete_account"],
+    })
+    assert r.status_code == 400
+    assert "forbidden" in r.json()["detail"].lower()

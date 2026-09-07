@@ -160,6 +160,12 @@ class Twin(Base):
     journal_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     journal_in_video: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # v3.5.0: MCP per-user tool enable/disable. The MCP server exposes
+    # 6 tools (send_message, search_memories, get_persona, generate_image,
+    # list_conversations, export). The user can disable any of them;
+    # the disabled list is stored here.
+    mcp_disabled_tools: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
     # Relationships
     user: Mapped["User"] = relationship(back_populates="twin")
 

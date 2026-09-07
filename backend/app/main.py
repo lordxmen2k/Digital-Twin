@@ -194,6 +194,9 @@ def create_app() -> FastAPI:
     # v3.3.0: voice-memo journal
     from app.api.journal import router as journal_router
     app.include_router(journal_router)
+    # v3.5.0: MCP server (localhost-only)
+    from app.api.mcp import router as mcp_router
+    app.include_router(mcp_router)
 
     @app.get("/health")
     async def health():
