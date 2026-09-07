@@ -247,6 +247,36 @@ class TwinService:
             messages.append({"role": "assistant", "content": turn.twin_text})
         messages.append({"role": "user", "content": effective_user_text})
 
+        # ── v4.1.0: Skill dispatcher ──
+        # Between memory retrieval and the LLM call, decide whether
+        # this turn should invoke a skill. The dispatcher is a small
+        # decision layer; in v4.1.0 with no skills loaded it returns
+        # `no_skill` and the chat path proceeds identically to v4.0.0.
+        # When skills ship (v4.3.0+), the dispatcher will return
+        # INVOKE for matching turns; the runner will handle the
+        # skill's LLM call separately. For now, we just log the
+        # decision so we have a trace.
+        from app.services.skill_dispatcher import dispatch as skill_dispatch
+        try:
+            skill_decision = skill_dispatch(
+                user_message=effective_user_text,
+                user_id=user.id,
+            )
+            logger.info(
+                "skill_dispatch_decision",
+                user_id=str(user.id),
+                kind=skill_decision.kind.value,
+                skill_id=skill_decision.skill_id,
+                confidence=skill_decision.confidence,
+                rationale=skill_decision.rationale,
+                elapsed_ms=skill_decision.elapsed_ms,
+            )
+        except Exception as e:
+            # Dispatcher errors must NOT break the chat path.
+            # v3.0's "chat must always work" principle applies here.
+            logger.warning("skill_dispatch_failed", error=str(e))
+            skill_decision = None
+
         # Generate reply
         logger.info(
             "twin_generating",
