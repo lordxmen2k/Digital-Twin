@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth, api } from "../api-client";
-import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen, Paperclip, Plug, Type } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen, Paperclip, Plug, Type, Bell } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -66,6 +66,12 @@ type StyleMirror = {
   last_profile: any;
 };
 
+type PingsSettings = {
+  enabled: boolean;
+  iso_week_now: string;
+  max_pings_per_week: number;
+};
+
 function capitalize(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -89,6 +95,7 @@ export default function SettingsOverview() {
   const [attachmentStats, setAttachmentStats] = useState<AttachmentStats | null>(null);
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   const [styleMirror, setStyleMirror] = useState<StyleMirror | null>(null);
+  const [pings, setPings] = useState<PingsSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -147,6 +154,12 @@ export default function SettingsOverview() {
             setStyleMirror(s);
           } catch {
             // style mirror not available
+          }
+          try {
+            const p = await api<PingsSettings>("/api/pings/settings");
+            setPings(p);
+          } catch {
+            // pings not available
           }
         }
       } finally {
@@ -253,6 +266,13 @@ export default function SettingsOverview() {
               value={styleMirror?.enabled ? "On" : "Off"}
               hint={styleMirror?.enabled ? "Mirrors your style" : "Opt-in"}
               href="/settings/style-mirror"
+            />
+            <StatusCard
+              icon={Bell}
+              label="Pings"
+              value={pings?.enabled ? "On" : "Off"}
+              hint={pings ? `Max ${pings.max_pings_per_week}/week` : "Weekly check-in"}
+              href="/settings/pings"
             />
             <StatusCard
               icon={Mic}

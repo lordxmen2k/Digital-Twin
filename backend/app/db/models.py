@@ -526,3 +526,59 @@ class TwinLookAsset(Base):
 
     # Relationships
     user: Mapped["User"] = relationship()
+
+
+class Ping(Base):
+    """A proactive ping sent to the user (v3.8.0).
+
+    Hard constraints (enforced in code + tested):
+    1. At most 1 ping per calendar week per user.
+    2. The user must have explicitly enabled pings (opt-in).
+    3. No escalation: a 👍 ping doesn't lead to more pings.
+    4. No streaks: the UI never shows "X weeks in a row!".
+    5. Same LLM orchestrator path: pings are generated via the
+       normal chat flow, not a special "ping" prompt.
+    6. Text-only: pings are text messages, never voice/image.
+    7. "Good reason" gate: a check function decides if the ping
+       is worth sending.
+    """
+
+    __tablename__ = "pings"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    text: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(String(100))
+    iso_week: Mapped[str] = mapped_column(String(10), index=True)
+    feedback: Mapped[int | None] = mapped_column(Integer)  # +1=good, -1=bad, NULL=no response
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    user_replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped["User"] = relationship()
+
+
+class PingsSchedule(Base):
+    """Per-user schedule for proactive pings (v3.8.0)."""
+
+    __tablename__ = "pings_schedule"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, unique=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    preferred_day_of_week: Mapped[int] = mapped_column(Integer, default=0)  # 0=Mon..6=Sun
+    preferred_hour: Mapped[int] = mapped_column(Integer, default=10)  # 0..23
+    timezone: Mapped[str] = mapped_column(String(50), default="UTC")
+    # 0.0 = never ping even with a good reason; 1.0 = always ping
+    # when the gate approves. The feedback loop adjusts this by
+    # ±10% per month, capped at [0.0, 1.0].
+    adaptation_level: Mapped[float] = mapped_column(Float, default=0.5)
+    last_feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )

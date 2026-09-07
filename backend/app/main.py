@@ -200,6 +200,9 @@ def create_app() -> FastAPI:
     # v3.7.0: voice style mirroring
     from app.api.style_mirror import router as style_mirror_router
     app.include_router(style_mirror_router)
+    # v3.8.0: proactive pings
+    from app.api.pings import router as pings_router
+    app.include_router(pings_router)
 
     @app.get("/health")
     async def health():
