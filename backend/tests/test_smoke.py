@@ -873,3 +873,188 @@ async def test_persona_mode_requires_auth(client):
     assert r.status_code in (401, 403)
     r = await client.post("/api/persona-mode", json={"mode": "focused"})
     assert r.status_code in (401, 403)
+
+
+# ---------------------------------------------------------------------------
+# v3.3.0 — Journal smoke tests
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_journal_settings_default_off(client, fresh_user_email):
+    """A fresh user has journal_enabled=False (per ETHICS.md 2.10)."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/journal/settings")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["enabled"] is False
+    assert data["in_video"] is False
+
+
+@pytest.mark.asyncio
+async def test_journal_create_requires_enabled(client, fresh_user_email):
+    """An entry should be rejected with 400 if the journal is not enabled."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/journal", json={"text": "hello"})
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_journal_enable_then_create(client, fresh_user_email):
+    """The full happy path: enable -> create entry -> list."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/journal/settings", json={"enabled": True})
+    assert r.status_code == 200
+    r = await client.post("/api/journal", json={"text": "first entry", "mood": "okay"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["text"] == "first entry"
+    assert data["mood"] == "okay"
+    r = await client.get("/api/journal")
+    assert r.status_code == 200
+    list_data = r.json()
+    assert list_data["enabled"] is True
+    assert list_data["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_journal_in_video_requires_enabled(client, fresh_user_email):
+    """You cannot turn on in_video while the journal is disabled.
+    This is the dark-pattern guard: don't let one opt-in silently
+    enable the other."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/journal/settings", json={"in_video": True})
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_journal_create_with_audio_path(client, fresh_user_email):
+    """An entry can have an audio path (recorded voice memo) without text."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/journal/settings", json={"enabled": True})
+    r = await client.post("/api/journal", json={
+        "text": "",
+        "audio_path": "/tmp/voice.ogg",
+        "audio_duration_s": 4.5,
+    })
+    assert r.status_code == 200
+    data = r.json()
+    assert data["has_audio"] is True
+    assert data["audio_duration_s"] == 4.5
+
+
+@pytest.mark.asyncio
+async def test_journal_create_requires_content(client, fresh_user_email):
+    """An entry with neither text nor audio should be rejected."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/journal/settings", json={"enabled": True})
+    r = await client.post("/api/journal", json={})
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_journal_mood_normalized_to_valid(client, fresh_user_email):
+    """An invalid mood should be normalized to None (or rejected)."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/journal/settings", json={"enabled": True})
+    r = await client.post("/api/journal", json={"text": "x", "mood": "ecstatic"})
+    # Implementation choice: either reject (400) or normalize. We accept
+    # either, but it must NOT be 'ecstatic' in the response.
+    if r.status_code == 200:
+        assert r.json()["mood"] in (None, "great", "okay", "meh", "low", "rough")
+        assert r.json()["mood"] != "ecstatic"
+    else:
+        assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_journal_archive_soft_delete(client, fresh_user_email):
+    """DELETE should soft-archive (not hard-delete). The list
+    endpoint should not return archived entries by default."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/journal/settings", json={"enabled": True})
+    r = await client.post("/api/journal", json={"text": "to-archive"})
+    eid = r.json()["id"]
+    r = await client.delete(f"/api/journal/{eid}")
+    assert r.status_code == 200
+    # The default list should not include archived entries
+    r = await client.get("/api/journal")
+    assert r.json()["count"] == 0
+    # But include_archived=true should show it
+    r = await client.get("/api/journal?include_archived=true")
+    assert r.json()["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_journal_use_in_video_requires_in_video_setting(client, fresh_user_email):
+    """Marking an entry for video should require journal_in_video=true."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/journal/settings", json={"enabled": True})
+    r = await client.post("/api/journal", json={"text": "x"})
+    eid = r.json()["id"]
+    r = await client.post(f"/api/journal/{eid}/use-in-video")
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_journal_use_in_video_round_trip(client, fresh_user_email):
+    """Full happy path: enable journal + in_video, create, mark, list."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/journal/settings", json={"enabled": True, "in_video": True})
+    r = await client.post("/api/journal", json={"text": "x"})
+    eid = r.json()["id"]
+    r = await client.post(f"/api/journal/{eid}/use-in-video")
+    assert r.status_code == 200
+    r = await client.get("/api/journal")
+    assert r.json()["entries"][0]["use_in_next_video"] is True
+
+
+@pytest.mark.asyncio
+async def test_journal_get_nonexistent_returns_404(client, fresh_user_email):
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    await client.post("/api/journal/settings", json={"enabled": True})
+    import uuid
+    r = await client.get(f"/api/journal/{uuid.uuid4()}")
+    assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_journal_endpoints_require_auth(client):
+    """All journal endpoints should require authentication."""
+    for path in [
+        "/api/journal",
+        "/api/journal/settings",
+    ]:
+        r = await client.get(path)
+        assert r.status_code in (401, 403), f"{path} should require auth"

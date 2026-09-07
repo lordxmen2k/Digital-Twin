@@ -150,6 +150,16 @@ class Twin(Base):
     # When the user last changed the mode. Audit trail.
     persona_mode_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # v3.3.0: Voice-memo journal (opt-in, default off per ETHICS.md 2.10).
+    # A private journal where the user can record thoughts that are NOT
+    # conversations with the twin. The journal is visible only to the
+    # user, never included in LLM context, and never exported unless
+    # explicitly requested. The video hook (journal_in_video) is a
+    # separate, narrower opt-in: the next-morning video can pull the
+    # most recent journal entry as a "what's on my mind" hook.
+    journal_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    journal_in_video: Mapped[bool] = mapped_column(Boolean, default=False)
+
     # Relationships
     user: Mapped["User"] = relationship(back_populates="twin")
 
@@ -276,6 +286,57 @@ class VoiceProfile(Base):
     pitch: Mapped[int] = mapped_column(Integer, default=0)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class JournalEntry(Base):
+    """A private journal entry (v3.3.0). The user's private space for
+    thoughts that are NOT conversations with the twin.
+
+    Hard rules:
+    - Never included in LLM context automatically.
+    - Never exported unless the user explicitly exports the journal.
+    - The video hook (twin.journal_in_video) is a SEPARATE opt-in;
+      even when the user enables it, only the most recent entry's
+      TEXT is used (never audio, never full transcript).
+    - If the entry contains grief / mental-health content, the
+      narration is *about* the entry (e.g. "you've been reflective
+      this week"), not a re-narration of it.
+    """
+
+    __tablename__ = "journal_entries"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+
+    # The entry content
+    text: Mapped[str] = mapped_column(Text, default="")
+    # If the user sent a voice memo, the audio path on disk.
+    # Optional — text-only entries are valid.
+    audio_path: Mapped[str | None] = mapped_column(String(500))
+    audio_duration_s: Mapped[float | None] = mapped_column(Float)
+
+    # Mood: 'great' | 'okay' | 'meh' | 'low' | 'rough' (5 levels).
+    # Optional. The user can set it via /journal_mood.
+    mood: Mapped[str | None] = mapped_column(String(20))
+
+    # Tags: list of freeform strings. The user can add via /journal_tag.
+    # Used for filtering in /journal_browse.
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
+    # Set if the user explicitly marked "use in tomorrow's video".
+    # Single-use flag — the video scheduler clears it after using it.
+    use_in_next_video: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Audit
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class RefreshToken(Base):

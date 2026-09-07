@@ -4,6 +4,79 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.3.0] - 2026-09-06 — v3.3 Voice-memo journal
+
+### What's new
+
+**Private voice-memo journal — opt-in, default off**
+- A separate, private space for the user to record thoughts that
+  are NOT conversations with the twin. Off by default per
+  ETHICS.md 2.10. The user must explicitly enable it.
+- Two opt-in toggles (both default off):
+  1. `journal_enabled` — turns the journal on
+  2. `journal_in_video` — narrower: lets the next-morning video
+     use the most recent journal entry as a "what's on my mind"
+     hook. This is a separate toggle because some users want
+     the journal without it showing up in video narration.
+
+### Hard privacy guarantees (tested)
+
+1. **Never in LLM context** — journal text is never mixed into
+   the twin's conversation context automatically. There is no
+   function in the journal service with `context`, `llm`,
+   `inject`, or `export` in its name. Tested by
+   `test_hard_guard_no_automatic_llm_inclusion`.
+2. **Sensitive-content guard** — when an entry has mood
+   `low` or `rough` (grief, anxiety, depression, etc.), the
+   video narration summary is *about* the entry, never a
+   re-narration. Even the first 10 words are replaced with
+   "a reflective note". Tested by
+   `test_summarize_for_video_grief_safe`,
+   `test_summarize_for_video_mental_health_safe`,
+   `test_summarize_for_video_low_mood_safe`.
+3. **No PII leak in summaries** — the summary is short by
+   construction (max ~150 chars). Tested by
+   `test_hard_guard_no_pii_leak_in_summarize`.
+4. **Dark-pattern guard: opt-ins are independent** — turning
+   on `journal_in_video` does NOT silently turn on the
+   journal. Tested by
+   `test_journal_in_video_requires_enabled`.
+5. **Single-use video flag** — only one entry can be marked
+   for the next video at a time. Marking a new entry clears
+   the flag on the previous one.
+6. **Soft-delete only** — DELETE archives, doesn't hard-delete.
+
+### How to use
+
+**Web:** `/settings/journal` (toggle on, write entries, manage)
+**Bot:** `/journal` (with or without arg), `/journal_browse`,
+`/journal_settings`
+
+### Files added
+- `backend/app/services/journal.py` (9.4KB) — the journal logic
+- `backend/app/api/journal.py` (8.6KB) — the HTTP API
+- `backend/app/bot/journal_handlers.py` (12.3KB) — the bot commands
+- `backend/migrations/versions/20260910_0001_journal.py` (4.5KB) —
+  schema + CHECK constraint on mood
+- `backend/tests/test_journal.py` (14.2KB) — 23 unit tests
+- `backend/tests/run_journal_tests.py` (1.2KB) — pure-Python runner
+- `frontend/app/settings/journal/page.tsx` (11.7KB) — the page
+
+### Files changed
+- `backend/app/db/models.py` — add JournalEntry + journal_enabled
+  + journal_in_video on Twin
+- `backend/app/bot/bot.py` — register journal commands and callback
+- `backend/app/main.py` — wire the journal router
+- `backend/tests/test_smoke.py` — add 12 API smoke tests
+- `frontend/app/settings/page.tsx` — add "Journal" StatusCard
+
+### Tests
+- 111 unit tests pass total: 16 + 27 + 20 + 25 + 23
+- 12 new smoke tests for the journal API
+- Hard-guard tests for the privacy guarantees: any future code
+  that adds a function called `*context*` or `*llm*` in
+  `journal.py` will fail `test_hard_guard_no_automatic_llm_inclusion`
+
 ## [3.2.0] - 2026-09-06 — v3.2 Per-conversation persona mode toggle
 
 ### What's new

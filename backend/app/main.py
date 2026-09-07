@@ -191,6 +191,9 @@ def create_app() -> FastAPI:
     # v3.2.0: persona mode toggle
     from app.api.persona_mode import router as persona_mode_router
     app.include_router(persona_mode_router)
+    # v3.3.0: voice-memo journal
+    from app.api.journal import router as journal_router
+    app.include_router(journal_router)
 
     @app.get("/health")
     async def health():

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth, api } from "../api-client";
-import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -41,6 +41,11 @@ type PersonaMode = {
   mode: string;
 };
 
+type Journal = {
+  enabled: boolean;
+  in_video: boolean;
+};
+
 function capitalize(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -54,6 +59,7 @@ export default function SettingsOverview() {
   const [look, setLook] = useState<Look | null>(null);
   const [video, setVideo] = useState<VideoSettings | null>(null);
   const [personaMode, setPersonaMode] = useState<string | null>(null);
+  const [journal, setJournal] = useState<Journal | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -88,6 +94,12 @@ export default function SettingsOverview() {
             setPersonaMode(pm.mode);
           } catch {
             // mode not available
+          }
+          try {
+            const j = await api<Journal>("/api/journal/settings");
+            setJournal(j);
+          } catch {
+            // journal not available
           }
         }
       } finally {
@@ -158,6 +170,13 @@ export default function SettingsOverview() {
               value={personaMode ? capitalize(personaMode) : "Default"}
               hint="Focused · playful · sincere"
               href="/settings/persona/mode"
+            />
+            <StatusCard
+              icon={BookOpen}
+              label="Journal"
+              value={journal?.enabled ? "On" : "Off"}
+              hint={journal?.in_video ? "Hooks next video" : "Private to you"}
+              href="/settings/journal"
             />
             <StatusCard
               icon={Mic}

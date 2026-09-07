@@ -41,6 +41,12 @@ from app.services.voice_out import TTSService
 from app.services.voice_in import get_transcriber
 from app.bot.look_handlers import cmd_look, on_look_callback
 from app.bot.video_handlers import cmd_video, cmd_videos, cmd_video_settings
+from app.bot.journal_handlers import (
+    cmd_journal,
+    cmd_journal_browse,
+    cmd_journal_settings,
+    on_journal_callback,
+)
 from app.services.persona_modes import (
     DEFAULT_MODE,
     get_mode_description,
@@ -69,6 +75,9 @@ Just send a voice message. I'll reply with a voice message. That's the whole poi
 /videos — see your recent videos (v2.2)
 /video_settings — daily story on/off (v2.2)
 /mode `[default|focused|playful|sincere]` — change my tone (v3.2)
+/journal `<text>` — private voice-memo journal (v3.3, send voice or /journal <text>)
+/journal_browse — see your recent journal entries
+/journal_settings — enable/disable the journal + video hook
 /forget — forget the last thing I said (and the memory of it)
 /memory — see what I remember about you
 /stats — how much I've learned
@@ -163,6 +172,10 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("video_settings", cmd_video_settings))
         # v3.2.0: persona mode command
         self._app.add_handler(CommandHandler("mode", self._cmd_mode))
+        # v3.3.0: voice-memo journal
+        self._app.add_handler(CommandHandler("journal", cmd_journal))
+        self._app.add_handler(CommandHandler("journal_browse", cmd_journal_browse))
+        self._app.add_handler(CommandHandler("journal_settings", cmd_journal_settings))
         # Voice and text messages
         self._app.add_handler(MessageHandler(filters.VOICE, self._on_voice))
         self._app.add_handler(MessageHandler(filters.AUDIO, self._on_voice))
@@ -175,6 +188,9 @@ class TelegramBot:
         from telegram.ext import CallbackQueryHandler
         self._app.add_handler(
             CallbackQueryHandler(on_look_callback, pattern=r"^look_")
+        )
+        self._app.add_handler(
+            CallbackQueryHandler(on_journal_callback, pattern=r"^journal_")
         )
         self._app.add_handler(CallbackQueryHandler(self._on_callback))
 
