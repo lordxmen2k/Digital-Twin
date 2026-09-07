@@ -185,6 +185,9 @@ def create_app() -> FastAPI:
     # v2.2.0: video endpoints
     from app.api.video import router as video_router
     app.include_router(video_router)
+    # v3.1.0: human-readable export formats
+    from app.api.exports import router as exports_router
+    app.include_router(exports_router)
 
     @app.get("/health")
     async def health():
