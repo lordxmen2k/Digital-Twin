@@ -24,14 +24,20 @@ class SkillLoaderExtensionTests(unittest.TestCase):
         skill_loader.SKILL_REGISTRY = {}
         skill_loader._loaded_paths = set()
 
-    def test_all_4_skills_load(self):
+    def test_all_5_skills_load(self):
         from pathlib import Path
         from app.services.skill_loader import load_all, all_skills
         load_all(Path(backend_dir / "app" / "skills"))
         loaded = sorted(s.spec.name for s in all_skills())
         self.assertEqual(
             loaded,
-            ["event-outfit", "fridge-recipe", "morning-brief", "movie-recommendation"],
+            [
+                "event-outfit",
+                "fridge-recipe",
+                "large-purchase-cooldown",
+                "morning-brief",
+                "movie-recommendation",
+            ],
         )
 
     def test_movie_recommendation_skill_loads(self):

@@ -128,6 +128,10 @@ class Twin(Base):
     mature_content: Mapped[bool] = mapped_column(Boolean, default=False)
     rideshare_preference: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
+    # v4.5.0 focus schedule (for deep_work_guard scenario).
+    # e.g. {"mon": ["09:00-12:00"], "wed": ["14:00-17:00"]}
+    focus_block_schedule: Mapped[dict] = mapped_column(JSONB, default=dict)
+
     # Stats
     total_messages: Mapped[int] = mapped_column(Integer, default=0)
     total_conversations: Mapped[int] = mapped_column(Integer, default=0)

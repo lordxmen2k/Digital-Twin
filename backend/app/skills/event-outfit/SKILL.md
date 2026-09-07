@@ -8,7 +8,7 @@ description: >
   user_mentioned_event is in the reminder phase.
 category: lifestyle
 sensitive_domain: null
-requires_user_context: [body_schema, event]
+requires_user_context: [body_schema, events]
 cost_estimate:
   min_usd: 0.01
   typical_usd: 0.04

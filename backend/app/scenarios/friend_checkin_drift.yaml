@@ -1,0 +1,52 @@
+scenario_id: friend_checkin_drift
+version: 0.1.0
+description: >
+  The butler notices a previously frequent contact hasn't come
+  up in conversation in a while. Offers to draft a "catching up"
+  message the user can edit + send. Pure memory-driven, no API.
+trigger:
+  match: regex
+  patterns:
+    - "(haven't talked|haven't heard from|haven't seen|miss) (my )?(\w+) (in a while|recently|lately)"
+    - "(how is|how's) (my )?(\w+) (doing|lately|been)"
+    - "i should (reach out|check in|catch up) (to|with) (\w+)"
+    - "i used to (talk|chat|hang) with (\w+)"
+opening: |
+  Hey, I noticed [FRIEND_NAME] hasn't come up in a while — last
+  you mentioned them was [LAST_REFERENCE]. Want me to draft a
+  quick "how's it going" message you can edit and send? Totally
+  optional, and you can change anything I write.
+tone: |
+  Warm, low-pressure. NEVER "you should reconnect" / "people
+  drift apart" / "studies show" / "longevity of friendships."
+  The butler notices; the user decides. If the user says "no,
+  not really friends anymore," the butler respects it and never
+  brings it up again. NO contact API calls — the message is a
+  draft the user reviews.
+branches:
+  - match: "(yes|yeah|sure|ok|please|draft|go for it)"
+    action:
+      text: "On it. Here's a draft: '[DRAFT_MESSAGE]' — edit it however you like and send when ready."
+  - match: "(no|not really|not anymore|don't want to|skip)"
+    action:
+      text: "Got it. Won't bring them up again."
+      close: true
+  - match: "(just|let me) (think about it|later)"
+    action:
+      text: "Sure. Take your time. I won't bring it up again this week."
+  - match: "(actually|on second thought|maybe|nah|nevermind)"
+    action:
+      text: "All good. Closing this one out."
+      close: true
+patience:
+  initial_messages: 1
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags: [companion, memory-driven, low-pressure, no-contact-api, opt-out-friendly]
