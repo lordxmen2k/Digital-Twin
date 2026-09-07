@@ -4,6 +4,81 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.6.0] - 2026-09-07 — v3.6 Open-source ETHICS.md refusal library
+
+### What's new
+
+The 10 ETHICS.md refusals are extracted into a Python
+library that other projects can use, plus a `compliance-audit`
+CLI that scans a project for the 10 refusal patterns.
+
+The library is Apache 2.0 — anyone can use it. The CLI is
+shipped as a `compliance-audit` command.
+
+### The 10 refusals (now as Python)
+
+1. `no-conversation-prolongation` (2.1)
+2. `no-exit-guilt` (2.2)
+3. `no-streaks` (2.3)
+4. `no-romantic-framing` (2.4)
+5. `no-manufactured-vulnerability` (2.5)
+6. `no-third-party-affect-apis` (2.6)
+7. `no-pay-to-engage` (2.7)
+8. `no-user-image-upload` (2.8)
+9. `no-public-exposure-without-disclosure` (2.9)
+10. `no-auto-opt-in` (2.10)
+
+### How to use in your project
+
+```python
+from compliance.audit import audit_project
+report = audit_project("/path/to/my/project")
+if report.has_blockers:
+    for f in report.blockers():
+        print(f"{f.file_path}:{f.line_number}: {f.refusal_id}")
+```
+
+Or from the CLI:
+```
+$ compliance-audit /path/to/project
+Files scanned: 142
+Lines scanned: 28_413
+Findings: 0
+✓ Clean pass — no findings.
+```
+
+Exit codes:
+- 0 = clean pass
+- 1 = warnings only
+- 2 = blockers
+- 3 = error
+
+### Caveats
+
+The audit is **conservative** — it reports POSSIBLE violations,
+not confirmed ones. A human should always review the
+findings before acting on them. False positives are expected.
+The most common false positive is a docstring that quotes a
+refusal to explain it.
+
+### Files added
+- `backend/compliance/__init__.py` — package init
+- `backend/compliance/refusals.py` — the 10 refusals
+- `backend/compliance/audit.py` — the audit logic
+- `backend/compliance/cli.py` — the `compliance-audit` CLI
+- `backend/compliance/README.md` — usage docs
+- `backend/tests/test_compliance.py` (12KB) — 34 unit tests
+- `backend/tests/run_compliance_tests.py` (1.2KB)
+
+### Tests
+- 220 unit tests pass total: 16 + 27 + 20 + 25 + 23 + 45 + 30 + 34
+- 34 new compliance tests:
+  - All 10 refusals are tested for their pattern matches
+  - audit_text, audit_file, audit_project all tested
+  - AuditReport properties (passes, has_blockers, has_warnings)
+  - File / directory / extension filtering
+  - Refusal ID stability (the 10 IDs are the public contract)
+
 ## [3.5.0] - 2026-09-07 — v3.5 MCP server + A2A capability manifest
 
 ### What's new
