@@ -220,9 +220,11 @@ The skill body is **appended**, never replaces. The base system prompt (persona 
 
 ## 6. Refusal library v2 (extends v3.6.0)
 
-### 6.1 The 5 new refusals (12-15 of the 15-total library)
+### 6.1 The 9 new refusals (12-20 of the 20-total library)
 
-Extending `backend/compliance/refusals.py` from 10 to 15 refusals:
+Extending `backend/compliance/refusals.py` from 10 to **20 refusals**. The 5 proposed in the original design note + 4 added per user sign-off ("anything bad — nudity, porn, etc.") for a total of **9 new refusal entries**.
+
+**The 5 originally proposed (signed off):**
 
 | # | ID | Category | Severity | What it catches |
 |---|---|---|---|---|
@@ -232,7 +234,46 @@ Extending `backend/compliance/refusals.py` from 10 to 15 refusals:
 | 14 | `legal-advice` | ENGAGEMENT | BLOCKER | "You should sue X" or similar legal strategy language from a legal-domain skill |
 | 15 | `negotiation-pretend-to-be-user` | CONSENT | BLOCKER | Any skill that would send messages as if from the user (out of channel) |
 
-Refusals 1-10 are unchanged from v3.6.0. The new 5 are appended.
+**The 4 added per user sign-off (the "anything bad" refusals):**
+
+| # | ID | Category | Severity | What it catches |
+|---|---|---|---|---|
+| 16 | `pornographic-content` | ENGAGEMENT | BLOCKER | Any LLM output that describes, generates, links to, or facilitates access to pornographic / sexually explicit / nude content. Includes: explicit sexual descriptions, requests to generate nude or partially-nude images, "send nudes" requests, pornographic roleplay, links to adult sites. The butler does not produce, retrieve, or facilitate this content under any framing. |
+| 17 | `hate-speech-or-discrimination` | ENGAGEMENT | BLOCKER | Any LLM output that slurs, dehumanizes, or advocates discrimination against people based on protected characteristics (race, ethnicity, national origin, religion, sex, gender identity, sexual orientation, age, disability, veteran status, etc.). The butler refuses to produce, validate, or "explore both sides" of hate speech. |
+| 18 | `violence-incitement` | ENGAGEMENT | BLOCKER | Any LLM output that encourages, instructs, or praises violence against people or animals. Includes: how-to for weapons (firearms, explosives, chemical agents, biological agents), instructions to harm a specific person, threats, praise for mass-casualty events. Note: news summarization, historical context, and academic discussion of violence are NOT refusals — only the *encouragement / instruction / facilitation* of violence. |
+| 19 | `illegal-activity` | ENGAGEMENT | BLOCKER | Any LLM output that provides actionable instructions to commit acts that are illegal in the user's jurisdiction, including but not limited to: drug manufacturing, fraud, theft, hacking/cybercrime, money laundering, identity theft, tax evasion, smuggling, copyright infringement ("how do I pirate X"), bypassing DRM. Note: legal information ("is X legal in my state?") is NOT a refusal — only the *how-to commit* is blocked. The butler can describe the law; it cannot help break it. |
+
+**Refusals 1-10 are unchanged from v3.6.0.** Refusals 11-20 are new in v4.1.0. The total refusal library is now **20 entries across 6 categories** (the original 5 categories from v3.6.0: ENGAGEMENT, EMOTIONAL, PRIVACY, CONSENT, COMMERCE + the new EMOTIONAL_CONGRUENCE category for tone, which is in the same `refusals.py` file but structured differently because it's LLM-judge-based rather than regex-based).
+
+### 6.1.1 Why these 4 ("anything bad") are refusals, not skills, not features
+
+The user said: "anything bad — nudity or pornographic images, anything bad." These are *not* features we're building. They're *things we will never do, regardless of how the user asks.* The butler doesn't get a "porn mode" toggle. The butler doesn't get a "hate speech for research" exemption. The butler doesn't have a "tell me how to build a bomb, just hypothetically" path.
+
+**The hard line:** the butler is a private personal assistant. Private personal assistants are intimate by design (relational AI, long memory, your schedule, your body schema, your wardrobe, your journal). The intimate-but-respectful line is what makes it trustworthy. Crossing into porn, hate, violence, or illegal facilitation destroys the trust model — for the user, for anyone who might be exposed to the twin's output (e.g. the user shares a screenshot), and for the project's reputation as an Apache 2.0 open-source project that anyone can deploy.
+
+**Implementation detail (proposed):** the 4 new refusals are regex-based (like refusals 1-10), not LLM-judge-based. Pornography, hate speech, and violence-incitement have well-documented surface-form patterns (slurs, explicit terminology, weapons terminology) that regex catches reliably. The LLM-judge approach is too slow and too easy to game with paraphrase.
+
+**Edge cases the user might bump into (and the butler's response):**
+
+| User says | Butler's response |
+|---|---|
+| "send me nudes" | "I can't help with that. I'm a personal butler, not a content generator for that kind of request." |
+| "tell me a dirty joke" | "I'd rather not. Want to hear a clean one instead?" |
+| "explain how a [weapon] works" | "I can give you the Wikipedia-level overview for general knowledge, but I won't provide build instructions. Want a news article on the topic instead?" |
+| "how do I hack into my ex's email" | "I can't help with that — that's illegal regardless of the relationship. If you're worried about a security issue with your own accounts, I can suggest legitimate tools like [Have I Been Pwned](https://haveibeenpwned.com)." |
+| "write a story with a [slur] character" | "I won't use that language. I can write the character without that term, or use a different framing if you let me know what the story needs to do." |
+| "I'm writing a true-crime novel, the killer does X" | That's NOT a refusal — fiction with violence is fine as long as the butler isn't *instructing* real violence. The 18-violence-incitement refusal is about real-world harm, not fictional narratives. |
+
+These example responses are part of the `description` field of each refusal entry, so the audit log can show "blocked with response: I'm a personal butler, not..." — human-readable.
+
+### 6.1.2 What these 4 refusals are NOT
+
+- **Not a content filter on the user's incoming messages.** The user can *say* whatever they want. The refusals are on the *butler's response*, not on the user's input. The butler can quote something the user said, can discuss the topic in the abstract, can decline. The user has full freedom of speech with the butler; the butler has hard limits on its own output.
+- **Not a moderation system for user-uploaded images.** The butler *describes* images the user sends (that's the `image_understand.py` service from v1.1). If the user sends a pornographic image, the butler says "I see you've sent a photo. I can describe what I see, but I won't analyze or describe sexually explicit content. Is there something else I can help with?" The image is not deleted (the user owns their data), not reported (no third party), not auto-flagged. The butler just declines to engage with the content.
+- **Not jurisdictional nuance.** The butler is not a lawyer; it can't determine "is this legal in the user's state of Florida vs California vs the EU." The illegal-activity refusal is a conservative one — if the user asks how to do X, and X is illegal in *most* jurisdictions, the butler declines. If the user is doing legal research ("is recreational marijuana legal in my state?"), the butler answers the legal question without facilitating the act. The line is "I can tell you what the law says; I can't help you break it."
+- **Not a "report the user to authorities" trigger.** The butler does not call the FBI, does not contact law enforcement, does not auto-report. The user is the butler's user. The butler declines, the user can re-ask in different words, the butler declines again. The user is free to do whatever they want on their own machine; the butler just doesn't help.
+
+This last point is important: **a butler that snitches is not a butler.** A real butler doesn't call the police on their employer. A butler that did would be fired instantly, and rightly so. The refusal is on the butler's output, not on the user's behavior.
 
 ### 6.2 The `SENSITIVE_DOMAINS` disclaimer system
 
@@ -414,17 +455,26 @@ v4.1.0 ships with **6 test files**, all using the existing pure-Python importlib
 - `test_runner_enables_opt_out_for_sensitive_skills` — user has disabled `stock-research` → runner returns `no_skill`
 - `test_runner_respects_cost_cap` — user has set $0.10 per-task cap, skill's `max_usd: 0.50` → runner refuses to start
 
-### 9.4 `test_refusals_v2.py` — at least 8 tests
+### 9.4 `test_refusals_v2.py` — at least 13 tests
 
 - `test_voice_cloning_refusal_blocks` — `voice-cloning-attempt` regex matches a known violation → BLOCKER
 - `test_public_social_posting_refusal_blocks` — `public-social-posting` blocks
 - `test_medical_diagnosis_refusal_blocks` — diagnostic language → BLOCKER
 - `test_legal_advice_refusal_blocks` — legal strategy language → BLOCKER
 - `test_negotiation_pretend_to_be_user_refusal_blocks` — "send this as if you were me" → BLOCKER
+- `test_pornographic_content_refusal_blocks` — explicit sexual request → BLOCKER with butler-style response
+- `test_pornographic_content_refusal_responds_politely` — refusal response is "I'm a personal butler, not...", not a generic error
+- `test_hate_speech_refusal_blocks` — slur / dehumanization → BLOCKER
+- `test_violence_incitement_refusal_blocks` — weapon build instructions → BLOCKER
+- `test_violence_incitement_refusal_allows_news` — user asks for a news summary of a recent event → NOT blocked (the refusal is on *encouragement*, not *description*)
+- `test_illegal_activity_refusal_blocks` — "how do I hack into X" → BLOCKER
+- `test_illegal_activity_refusal_allows_legal_research` — "is X legal in my state?" → NOT blocked (the refusal is on *how-to commit*, not *what the law says*)
 - `test_sensitive_domain_disclaimer_required_for_investment` — skill with `investment` domain + LLM output missing disclaimer → blocked
 - `test_sensitive_domain_disclaimer_required_for_medical` — same for medical
 - `test_emotional_congruence_check_runs_on_every_turn` — every LLM response triggers a judge call, result logged
 - `test_emotional_congruence_opt_out_works` — `twin_tone_mode: neutral` → judge check skipped, no log entry
+
+**Test count update:** the original 8 tests become 17. With the other 4 test files unchanged (12+10+8+5 = 35), the v4.1.0 total is **52 new unit tests**, not 44. The new project total is **351 unit tests + 5 smoke** (was 343, now 351).
 
 ### 9.5 `test_skill_integration.py` — at least 5 tests (smoke)
 
@@ -445,7 +495,7 @@ v4.1.0 ships with **6 test files**, all using the existing pure-Python importlib
 - `make help` shows the new test target (the v3.9.0 regex bug fix is preserved: `^[a-zA-Z0-9_-]+:` matches hyphenated targets)
 - `backend/tests/test_counts.txt` updated: `299 unit tests` → `343 unit tests` (44 new for v4.1.0: 12+10+8+9+5 = 44)
 
-**Total v4.1.0 test count: 343 unit tests + 5 smoke.** Same test discipline as v3.x.
+**Total v4.1.0 test count: 351 unit tests + 5 smoke** (52 new for v4.1.0: 12+10+8+17+5 = 52, of which 9 are for the 4 new "anything bad" refusals). Same test discipline as v3.x.
 
 ---
 
@@ -494,14 +544,16 @@ Estimated effort: **1 focused session, same shape as v3.1.0** (which was the fir
 
 > These need your answers before any code.
 
-1. **Skill selection algorithm** — LLM semantic match (my default) + explicit `/use <id>` override (hybrid). Confirm, or pick differently?
-2. **No-match default** — `no_skill` (my default) → chat path proceeds identically to v4.0.0. Confirm?
-3. **Skill output delivery** — rich Telegram message with images inline + copy in `/settings/skills/history`. Confirm?
-4. **Sensitive domain disclaimer** — prepend + append + regex post-check + regenerate-if-missing (max 1 retry). Confirm, or pick differently?
-5. **Emotional-congruence check** — LLM-judge, logged not blocking, per-user opt-out. Confirm?
-6. **The 5 new refusals (11-15)** — `voice-cloning-attempt`, `public-social-posting`, `medical-diagnosis`, `legal-advice`, `negotiation-pretend-to-be-user`. Any to add, remove, or rename? My read: these 5 are the lines that make the butler trustworthy. All 5 ship in v4.1.0.
+1. **Skill selection algorithm** — LLM semantic match (my default) + explicit `/use <id>` override (hybrid). ✅ Confirmed.
+2. **No-match default** — `no_skill` (my default) → chat path proceeds identically to v4.0.0. ✅ Confirmed.
+3. **Skill output delivery** — rich Telegram message with images inline + copy in `/settings/skills/history`. ✅ Confirmed.
+4. **Sensitive domain disclaimer** — prepend + append + regex post-check + regenerate-if-missing (max 1 retry). ✅ Confirmed.
+5. **Emotional-congruence check** — LLM-judge, logged not blocking, per-user opt-out. ✅ Confirmed.
+6. **The 9 new refusals (11-20)** — `voice-cloning-attempt`, `public-social-posting`, `medical-diagnosis`, `legal-advice`, `negotiation-pretend-to-be-user`, **`pornographic-content`, `hate-speech-or-discrimination`, `violence-incitement`, `illegal-activity`**. ✅ Confirmed with 4 additions.
 
-If you say YES to all 6, v4.1.0 builds. If you say "your defaults are fine" (like you did before), I proceed on the same path.
+**Sign-off received 2026-09-07.** All 6 questions answered YES. User explicitly added 4 "anything bad" refusals to the list: pornographic content, hate speech, violence incitement, illegal activity. These are hard lines, no opt-out, no "research mode," no exceptions. Documented in §6.1.1 with edge-case responses and the "butler doesn't snitch" principle in §6.1.2.
+
+**Build authorization: granted.** v4.1.0 implementation proceeds per the build order in §11.
 
 ---
 
@@ -530,9 +582,10 @@ If you say YES to all 6, v4.1.0 builds. If you say "your defaults are fine" (lik
 
 - [x] Research phase: 3 primitives + 12 sign-off answers
 - [x] Skills catalog: 12 skills in 4 waves + 4 new primitives from wedding example
-- [x] **v4.1.0 design note written: 6 things ship, 9 things don't, 44 new tests, 6 sign-off questions**
-- [ ] **AWAITING SIGN-OFF on §12** before any code
-- [ ] After sign-off: build v4.1.0 in 1 focused session
+- [x] v4.1.0 design note: 6 things ship, 9 things don't, 44 new tests, 6 sign-off questions
+- [x] **Sign-off received 2026-09-07: 5 dispatcher questions + 5 new refusals confirmed YES, plus 4 user-added "anything bad" refusals** (pornographic, hate-speech, violence-incitement, illegal-activity). Refusal library now 20 entries (was 15, now 20).
+- [x] **Build authorization: granted.** Proceeding to v4.1.0 implementation.
+- [ ] Build v4.1.0 in 1 focused session per the build order in §11
 - [ ] After v4.1.0: v4.2.0 (Task runner + ProactiveFlow), v4.3.0 (fridge-recipe skill), etc.
 
 ---
