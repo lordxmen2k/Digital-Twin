@@ -4,6 +4,207 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.2.0] - 2026-09-08 — OAuth dance + LLM-based fact detector
+
+### Big-picture
+
+v5.2.0 ships the two remaining items from the v5.x road
+map:
+
+1. **OAuth dance for the 3 services that need it** —
+   Spotify, Strava, and Pocket. The v4.7.0 flow (user
+   pastes a personal access token) still works as a
+   fallback. The v5.2.0 flow is a click-to-connect button
+   that walks the user through the OAuth dance. The
+   access token is encrypted with the user's master key
+   and stored in the same credentials vault as v4.7.0.
+
+2. **LLM-based fact detector** — the v5.1.0 detector is
+   pure regex/heuristic. It works great for the common
+   cases (dates, durations, bill names, relationships)
+   but misses harder cases (vague birthdays, future
+   intents, dollar amounts that are stated facts not
+   PII). The v5.2.0 detector uses the LLM to extract
+   facts that the regex detector would miss. The two
+   detectors are combined: regex first (deterministic,
+   well-tested), LLM fallback for hard cases.
+
+### What landed
+
+**2 new modules:**
+- `backend/app/services/oauth_flow.py` — the OAuth flow
+  primitives. `OAuthState` dataclass, `OAuthStateStore`
+  Protocol, `InMemoryOAuthStateStore` (v5.2.0 default),
+  factory function `get_oauth_state_store()`, PKCE
+  helpers (`generate_pkce_verifier`,
+  `pkce_challenge_from_verifier`), `build_authorize_url()`,
+  `exchange_code_for_token()` (the only impure function
+  in the module — makes the HTTP POST to the service's
+  token URL), and the 4 OAuth error classes
+  (`OAuthError`, `OAuthStateInvalidError`,
+  `OAuthStateMismatchError`, `OAuthTokenExchangeError`,
+  `OAuthServiceNotConfiguredError`).
+
+- `backend/app/services/fact_detector_llm.py` — the
+  LLM-based fact detector. `LLMClient` Protocol
+  (any LLM that has a `complete(prompt, max_tokens,
+  temperature)` method), the locked-down system prompt
+  (v5.2.0_*.md has the review notes), `parse_llm_response()`
+  (pure, defense-in-depth against HIGH-risk leaks),
+  `detect_facts_with_llm(message, client)`, and
+  `detect_facts_combined(message, client=None)` — the
+  public entry point that runs both detectors and merges
+  the results (regex wins on key collision).
+
+**Updated modules:**
+- `backend/compliance/integrations.py` — added 5 new
+  fields to `IntegrationSpec`:
+  - `uses_oauth: bool = False` — marks the 3 services
+    that need OAuth
+  - `authorize_url: str = ""` — the OAuth provider's
+    authorize URL (for OAuth services only)
+  - `token_url: str = ""` — the OAuth provider's
+    token URL
+  - `client_id: str = ""` — read from env at runtime
+    (so tests don't need a real client_id)
+  - `scope: str = ""` — the OAuth scope (READ-ONLY)
+
+  Spotify, Strava, and Pocket now have `uses_oauth=True`
+  with the right endpoints. Notion and Todoist continue
+  to use personal tokens.
+
+- `backend/app/api/oauth.py` — new FastAPI router with
+  3 endpoints:
+  - `POST /api/oauth/{service_id}/start` — returns the
+    authorize URL the user should be redirected to
+  - `GET /api/oauth/{service_id}/callback` — the OAuth
+    provider redirects the user here with the auth code
+  - `DELETE /api/oauth/{service_id}/disconnect` —
+    revokes the stored access token
+
+### OAuth flow details
+
+For Spotify, the flow is the standard OAuth 2.0 with
+PKCE (RFC 7636):
+
+1. User clicks "Connect Spotify" on /settings/credentials
+2. Backend generates state token + PKCE verifier
+3. Backend stores (state_token, code_verifier) in the
+   OAuth state store (10-minute expiry)
+4. Backend redirects user to Spotify's authorize URL
+   with code_challenge (SHA-256 of code_verifier)
+5. User approves on Spotify's site
+6. Spotify redirects user back to /api/oauth/spotify/callback
+   with ?code=...&state=...
+7. Backend verifies state, then POSTs to Spotify's
+   token URL with code + code_verifier
+8. Spotify returns access_token + refresh_token
+9. Backend encrypts the envelope and stores it in
+   the credentials vault
+10. User is redirected back to /settings/credentials
+
+The PKCE verifier never leaves the backend. The access
+token is encrypted at rest (Fernet) and never sent to
+the LLM, the frontend, or the logs.
+
+### LLM detector details
+
+The LLM detector uses the same risk model as the regex
+detector (LOW / MEDIUM / HIGH). The system prompt is
+locked down: the LLM is told to NEVER extract SSN,
+credit card numbers, phone numbers, email addresses,
+street addresses, passwords, API keys, tokens, dollar
+amounts, or bank account numbers. If a message contains
+any of these, the LLM returns an empty list and the
+regex detector's HIGH-risk detection takes over.
+
+Defense in depth: the LLM response is parsed by
+`parse_llm_response()` which rejects:
+- "high" risk values (regex detector owns HIGH risk)
+- Confidence outside [0, 1]
+- Non-dict items
+- Missing fact_key
+- Items with HIGH-risk phrases (the parser scans the
+  fact_key + fact_value text for HIGH-risk keywords)
+
+### Tests
+
+**72 new tests** (63 oauth_flow + 9 oauth_endpoints):
+- `backend/tests/test_oauth_flow.py` (63 tests) —
+  state store (save, consume, expiry, single-use,
+  cleanup), PKCE (verifier length, base64url safety,
+  challenge deterministic), state token (length,
+  uniqueness), authorize URL builder (Spotify with
+  PKCE, Strava without, Pocket raises, non-OAuth
+  raises, unknown raises), integration OAuth metadata
+  (3 services use OAuth, 2 don't, all have correct
+  endpoints), OAuth client_id lookup (env-driven,
+  unknown empty, unset empty), 4 OAuth error classes,
+  LLM response parser (empty, JSON array, markdown
+  fence, invalid JSON, HIGH-risk rejected, invalid
+  risk rejected, confidence out-of-range, non-dict
+  skipped, low risk), LLM detector (empty input,
+  client mocked, exception handled), combined
+  detector (no client uses regex, client used when
+  provided, regex wins on collision, LLM failure
+  falls back to regex), LLM system prompt security
+  (mentions NEVER, conservative, dollar amounts,
+  SSN, credit card, phone, email, JSON format).
+- `backend/tests/test_oauth_endpoints.py` (9 tests) —
+  POST /start (unknown 404, non-OAuth 400, unconfigured
+  503, Spotify returns URL, Strava returns URL no
+  PKCE), DELETE /disconnect (revokes credential),
+  GET /callback (missing code 400, error param
+  redirects, state invalid redirects).
+
+**Total: 906 unit + 63 e2e = 969 checks** (was 834 + 63
+= 897 in v5.1.0; +72 unit).
+
+**New runner: `backend/tests/run_v52_tests.py`**. Added
+to `run_all.sh`.
+
+### Architectural notes
+
+OAuth client_id is read from the environment at runtime
+(`SPOTIFY_CLIENT_ID`, `STRAVA_CLIENT_ID`,
+`POCKET_CONSUMER_KEY`). This is the same model as the
+butler's other env-driven config (DATABASE_URL, etc.).
+The client_id is NOT a secret — it's the public part of
+the OAuth app registration.
+
+The combined detector is opt-in: chat orchestrators can
+choose to use the regex detector only (the v5.1.0 default
+for the no-LLM call path) or the combined detector
+(the v5.2.0 default for the with-LLM call path). The
+detector is still a pure function from the caller's
+perspective — the LLM call is the only impure part and
+it's wrapped behind the LLMClient Protocol.
+
+The OAuth state store is in-memory only in v5.2.0.
+A Postgres-backed store for multi-user installs ships
+in v5.2.1 (same pattern as the v5.1.0 credential +
+fact stores).
+
+### Migration notes
+
+No new DB migration. The OAuth flow reuses the existing
+migrations 0007 (user_credentials) and 0008
+(user_stated_facts). To enable OAuth, set the relevant
+env var (e.g. `SPOTIFY_CLIENT_ID`) and the
+`oauth_start` endpoint will work.
+
+### Next: v5.3
+
+Postgres-backed OAuth state store for multi-user
+installs + first-party OAuth client registration
+(register the butler as an OAuth app in the user's
+name) + remaining v5.x item: integration skill
+performance optimization (the v4.7.0 SKILL.md files
+fetch fresh data on every invocation; v5.3 will add
+light caching with user-visible freshness).
+
+---
+
 ## [5.1.0] - 2026-09-08 — Auto-detect of facts + Postgres-backed stores
 
 ### Big-picture

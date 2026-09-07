@@ -62,6 +62,20 @@ class IntegrationSpec:
     base_url: str
     max_calls_per_invocation: int = 5
     sensitive_domain: str = "third-party-data"
+    # v5.2.0: marks services that need OAuth. False = the user
+    # pastes a personal access token (v4.7.0 flow, still works).
+    # True = the butler walks the user through an OAuth dance
+    # (v5.2.0 flow).
+    uses_oauth: bool = False
+    # v5.2.0: OAuth-specific config. Only meaningful when
+    # uses_oauth is True. authorize_url + token_url are the
+    # OAuth provider's endpoints. client_id is the
+    # butler's registered app ID. scope is the comma-separated
+    # list of OAuth scopes the butler requests (READ-ONLY).
+    authorize_url: str = ""
+    token_url: str = ""
+    client_id: str = ""
+    scope: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -69,12 +83,16 @@ class IntegrationSpec:
 # ---------------------------------------------------------------------------
 
 # Spotify: music taste + recently-played + top tracks
+# v5.2.0: uses OAuth (Authorization Code with PKCE). The
+# user clicks "Connect Spotify" and the butler handles the
+# dance. Personal tokens still work as a fallback for users
+# who don't want to OAuth.
 SPOTIFY = IntegrationSpec(
     service_id="spotify",
     display_name="Spotify",
     key_format_hint=(
-        "A personal access token from your Spotify developer dashboard. "
-        "Starts with 'BQ' and is about 100+ characters."
+        "Or paste a personal access token from your Spotify "
+        "developer dashboard (starts with 'BQ')."
     ),
     scope_description=(
         "Read your recently-played music, top tracks, and saved "
@@ -84,15 +102,22 @@ SPOTIFY = IntegrationSpec(
     ),
     base_url="https://api.spotify.com/v1",
     max_calls_per_invocation=3,
+    uses_oauth=True,
+    authorize_url="https://accounts.spotify.com/authorize",
+    token_url="https://accounts.spotify.com/api/token",
+    client_id="",  # set via env: SPOTIFY_CLIENT_ID
+    scope="user-read-recently-played,user-top-read,user-library-read",
 )
 
 # Strava: activity / exercise history
+# v5.2.0: uses OAuth (Authorization Code). Personal tokens
+# still work as a fallback.
 STRAVA = IntegrationSpec(
     service_id="strava",
     display_name="Strava",
     key_format_hint=(
-        "A personal access token from Strava Settings > API. "
-        "About 40 characters of alphanumeric."
+        "Or paste a personal access token from Strava Settings > API "
+        "(about 40 characters of alphanumeric)."
     ),
     scope_description=(
         "Read your last 5 activities (run, ride, walk) and "
@@ -101,6 +126,11 @@ STRAVA = IntegrationSpec(
     ),
     base_url="https://www.strava.com/api/v3",
     max_calls_per_invocation=2,
+    uses_oauth=True,
+    authorize_url="https://www.strava.com/oauth/authorize",
+    token_url="https://www.strava.com/oauth/token",
+    client_id="",  # set via env: STRAVA_CLIENT_ID
+    scope="read,activity:read_all",
 )
 
 # Notion: notes / pages the user has access to
@@ -139,13 +169,14 @@ TODOIST = IntegrationSpec(
 )
 
 # Pocket: unread read-later items
+# v5.2.0: uses OAuth (Pocket's flow — request token + authorize +
+# access token). Personal tokens still work as a fallback.
 POCKET = IntegrationSpec(
     service_id="pocket",
     display_name="Pocket",
     key_format_hint=(
-        "A Pocket consumer key (not the access token — Pocket "
-        "uses an OAuth dance so for v4.7.0 we only accept the "
-        "consumer key from your Pocket developer dashboard)."
+        "Or paste a Pocket consumer key from your Pocket developer "
+        "dashboard."
     ),
     scope_description=(
         "List your unread Pocket items and surface the top 3 by "
@@ -153,6 +184,11 @@ POCKET = IntegrationSpec(
     ),
     base_url="https://getpocket.com/v3",
     max_calls_per_invocation=2,
+    uses_oauth=True,
+    authorize_url="https://getpocket.com/auth/authorize",
+    token_url="https://getpocket.com/v3/oauth/request",
+    client_id="",  # set via env: POCKET_CONSUMER_KEY
+    scope="read",
 )
 
 
@@ -222,4 +258,21 @@ def validate_integration_spec(spec: IntegrationSpec) -> str | None:
             f"max_calls_per_invocation must be in [1, 10] (got "
             f"{spec.max_calls_per_invocation})"
         )
+    # v5.2.0: OAuth integrations must have authorize_url +
+    # token_url. client_id is read from env at runtime (so
+    # tests don't need a real client_id). scope is optional
+    # but if set must be non-empty.
+    if spec.uses_oauth:
+        if not spec.authorize_url.startswith("https://"):
+            return (
+                f"authorize_url must start with https:// when "
+                f"uses_oauth is True (got {spec.authorize_url!r})"
+            )
+        if not spec.token_url.startswith("https://"):
+            return (
+                f"token_url must start with https:// when "
+                f"uses_oauth is True (got {spec.token_url!r})"
+            )
+        if spec.scope and "," in spec.scope and len(spec.scope) > 500:
+            return "scope is too long (max 500 chars)"
     return None
