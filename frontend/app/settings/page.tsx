@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth, api } from "../api-client";
-import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2 } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen, Paperclip, Plug, Type, Bell } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -27,12 +27,75 @@ type Voice = {
   current_voice_name: string;
 };
 
+type Look = {
+  has_look: boolean;
+  style_prompt?: string | null;
+};
+
+type VideoSettings = {
+  daily_enabled: boolean;
+  daily_time: string;
+};
+
+type PersonaMode = {
+  mode: string;
+};
+
+type Journal = {
+  enabled: boolean;
+  in_video: boolean;
+};
+
+type AttachmentStats = {
+  used_bytes: number;
+  cap_bytes: number;
+  percentage: number;
+};
+
+type McpStatus = {
+  bind_address: string;
+  bind_port: number;
+  available_tools: string[];
+  disabled_tools: string[];
+  forbidden_tools: string[];
+  manifest_url: string;
+};
+
+type StyleMirror = {
+  enabled: boolean;
+  last_profile: any;
+};
+
+type PingsSettings = {
+  enabled: boolean;
+  iso_week_now: string;
+  max_pings_per_week: number;
+};
+
+function capitalize(s: string) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function SettingsOverview() {
   const { user, loading: authLoading, logout } = useAuth();
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [persona, setPersona] = useState<Persona | null>(null);
   const [voice, setVoice] = useState<Voice | null>(null);
+  const [look, setLook] = useState<Look | null>(null);
+  const [video, setVideo] = useState<VideoSettings | null>(null);
+  const [personaMode, setPersonaMode] = useState<string | null>(null);
+  const [journal, setJournal] = useState<Journal | null>(null);
+  const [attachmentStats, setAttachmentStats] = useState<AttachmentStats | null>(null);
+  const [mcp, setMcp] = useState<McpStatus | null>(null);
+  const [styleMirror, setStyleMirror] = useState<StyleMirror | null>(null);
+  const [pings, setPings] = useState<PingsSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -45,18 +108,58 @@ export default function SettingsOverview() {
 
     (async () => {
       try {
-        const [p, vo] = await Promise.allSettled([
+        const [p, vo, lk, vd] = await Promise.allSettled([
           api<Profile>("/api/settings/profile"),
           api<Voice>("/api/settings/voice"),
+          api<Look>("/api/look/current"),
+          api<VideoSettings>("/api/video/settings"),
         ]);
         if (p.status === "fulfilled") setProfile(p.value);
         if (vo.status === "fulfilled") setVoice(vo.value);
+        if (lk.status === "fulfilled") setLook(lk.value);
+        if (vd.status === "fulfilled") setVideo(vd.value);
         if (user.has_twin) {
           try {
             const pe = await api<Persona>("/api/settings/persona");
             setPersona(pe);
           } catch {
             // persona not available
+          }
+          try {
+            const pm = await api<PersonaMode>("/api/persona-mode");
+            setPersonaMode(pm.mode);
+          } catch {
+            // mode not available
+          }
+          try {
+            const j = await api<Journal>("/api/journal/settings");
+            setJournal(j);
+          } catch {
+            // journal not available
+          }
+          try {
+            const a = await api<AttachmentStats>("/api/memories/attachment/stats");
+            setAttachmentStats(a);
+          } catch {
+            // attachment stats not available
+          }
+          try {
+            const m = await api<McpStatus>("/api/mcp/status");
+            setMcp(m);
+          } catch {
+            // mcp not available
+          }
+          try {
+            const s = await api<StyleMirror>("/api/style-mirror");
+            setStyleMirror(s);
+          } catch {
+            // style mirror not available
+          }
+          try {
+            const p = await api<PingsSettings>("/api/pings/settings");
+            setPings(p);
+          } catch {
+            // pings not available
           }
         }
       } finally {
@@ -122,11 +225,75 @@ export default function SettingsOverview() {
               href="/settings/persona"
             />
             <StatusCard
+              icon={MessageCircle}
+              label="Mode"
+              value={personaMode ? capitalize(personaMode) : "Default"}
+              hint="Focused · playful · sincere"
+              href="/settings/persona/mode"
+            />
+            <StatusCard
+              icon={BookOpen}
+              label="Journal"
+              value={journal?.enabled ? "On" : "Off"}
+              hint={journal?.in_video ? "Hooks next video" : "Private to you"}
+              href="/settings/journal"
+            />
+            <StatusCard
+              icon={Paperclip}
+              label="Attachments"
+              value={
+                attachmentStats
+                  ? formatBytes(attachmentStats.used_bytes)
+                  : "—"
+              }
+              hint={
+                attachmentStats
+                  ? `${attachmentStats.percentage}% of 100 MB cap`
+                  : "No attachments"
+              }
+              href="/settings/memories"
+            />
+            <StatusCard
+              icon={Plug}
+              label="MCP"
+              value={mcp ? `${mcp.available_tools.length} tools` : "—"}
+              hint={mcp ? `Bound to ${mcp.bind_address}` : "Localhost only"}
+              href="/settings/mcp"
+            />
+            <StatusCard
+              icon={Type}
+              label="Style mirror"
+              value={styleMirror?.enabled ? "On" : "Off"}
+              hint={styleMirror?.enabled ? "Mirrors your style" : "Opt-in"}
+              href="/settings/style-mirror"
+            />
+            <StatusCard
+              icon={Bell}
+              label="Pings"
+              value={pings?.enabled ? "On" : "Off"}
+              hint={pings ? `Max ${pings.max_pings_per_week}/week` : "Weekly check-in"}
+              href="/settings/pings"
+            />
+            <StatusCard
               icon={Mic}
               label="Voice"
               value={voice?.current_voice_name || "—"}
               hint="Tap to change"
               href="/settings/voice"
+            />
+            <StatusCard
+              icon={ImageIcon}
+              label="Look"
+              value={look?.has_look ? "Set" : "Not set"}
+              hint={look?.has_look ? "Tap to change" : "Pick a face for your twin"}
+              href="/settings/look"
+            />
+            <StatusCard
+              icon={VideoIcon}
+              label="Video"
+              value={video?.daily_enabled ? "Daily on" : "Off"}
+              hint={video?.daily_enabled ? `Daily at ${video.daily_time}` : "Make videos on demand"}
+              href="/settings/video"
             />
             <StatusCard
               icon={MessageCircle}

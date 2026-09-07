@@ -39,7 +39,7 @@ type Voice = {
 };
 
 // -------- Steps --------
-const STEPS = ["questionnaire", "voice", "telegram", "account", "done"] as const;
+const STEPS = ["questionnaire", "voice", "telegram", "look", "account", "done"] as const;
 type Step = (typeof STEPS)[number];
 
 // api client is now in /api-client (shared)
@@ -262,6 +262,19 @@ export default function OnboardingPage() {
               />
             </motion.div>
           )}
+          {step === "look" && (
+            <motion.div
+              key="l"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+            >
+              <LookPicker
+                onContinue={() => setStep("account")}
+                onBack={() => setStep("telegram")}
+              />
+            </motion.div>
+          )}
           {step === "account" && (
             <motion.div
               key="a"
@@ -272,7 +285,7 @@ export default function OnboardingPage() {
               <CreateAccount
                 defaultName={user?.name || ""}
                 onCreate={createAccount}
-                onBack={() => setStep("telegram")}
+                onBack={() => setStep("look")}
                 loading={loading}
                 error={error}
               />
@@ -296,7 +309,7 @@ export default function OnboardingPage() {
 // -------- Sub-views --------
 function Progress({ step }: { step: Step }) {
   const idx = STEPS.indexOf(step);
-  const labels = ["Questionnaire", "Voice", "Telegram", "Account", "Done"];
+  const labels = ["Questionnaire", "Voice", "Telegram", "Look", "Account", "Done"];
   return (
     <div className="mb-12">
       <div className="flex items-center justify-between mb-3">
@@ -681,6 +694,308 @@ function TelegramConnect({
         >
           <ArrowLeft className="w-4 h-4" /> Back to voice
         </button>
+      </div>
+    </div>
+  );
+}
+
+// v3.1.0: Look picker for onboarding Step 6.
+// Reuses the same /api/look/* endpoints as /settings/look, but
+// embedded in the wizard flow. The user can skip this step (the
+// twin runs as voice-only-without-visual until they visit
+// /settings/look later).
+function LookPicker({
+  onContinue,
+  onBack,
+}: {
+  onContinue: () => void;
+  onBack: () => void;
+}) {
+  const [stage, setStage] = useState<"picker" | "grid" | "done">("picker");
+  const [gender, setGender] = useState<string | null>(null);
+  const [ageRange, setAgeRange] = useState<string | null>(null);
+  const [styleVibe, setStyleVibe] = useState<string | null>(null);
+  const [freeText, setFreeText] = useState("");
+  const [candidates, setCandidates] = useState<
+    { index: number; asset_id: string; image_base64: string; image_mime: string }[]
+  >([]);
+  const [regensRemaining, setRegensRemaining] = useState<number | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [pickingId, setPickingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const GENDER_LABELS: Record<string, string> = {
+    woman: "👩 Woman",
+    man: "👨 Man",
+    "non-binary": "🧑 Non-binary",
+  };
+  const STYLE_LABELS: Record<string, string> = {
+    "casual and warm": "☕ Casual & warm",
+    "polished and professional": "💼 Polished & pro",
+    "creative and a little weird": "🎨 Creative & weird",
+    "athletic and outdoorsy": "🥾 Athletic & outdoorsy",
+    "classic and understated": "🕊️ Classic & understated",
+    "bold and expressive": "🔥 Bold & expressive",
+  };
+
+  async function generate() {
+    if (!gender || !ageRange || !styleVibe) return;
+    setGenerating(true);
+    setError(null);
+    try {
+      const res = await api<{
+        candidates: typeof candidates;
+        style_prompt: string;
+        regens_remaining_today: number;
+      }>("/api/look/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          gender_presentation: gender,
+          age_range: ageRange,
+          style_vibe: styleVibe,
+          free_text: freeText,
+        }),
+      });
+      setCandidates(res.candidates);
+      setRegensRemaining(res.regens_remaining_today);
+      setStage("grid");
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function pick(c: typeof candidates[number]) {
+    setPickingId(c.asset_id);
+    setError(null);
+    try {
+      await api("/api/look/pick", {
+        method: "POST",
+        body: JSON.stringify({ asset_id: c.asset_id }),
+      });
+      setStage("done");
+      // Auto-advance after a short pause so the user sees the success state
+      setTimeout(() => onContinue(), 1500);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setPickingId(null);
+    }
+  }
+
+  async function skip() {
+    // User explicitly skipped. Mark this in user state if there's a
+    // future endpoint for it. For now, just continue — the twin runs
+    // voice-only-without-visual until they visit /settings/look.
+    onContinue();
+  }
+
+  if (stage === "done") {
+    return (
+      <div className="text-center py-8">
+        <div className="w-16 h-16 mx-auto rounded-full bg-primary/20 flex items-center justify-center mb-4">
+          <Check className="w-8 h-8 text-primary" />
+        </div>
+        <h2 className="text-2xl font-bold mb-2">That's my look.</h2>
+        <p className="text-sm text-muted-foreground">
+          Every image I send from now on will look like this.
+        </p>
+      </div>
+    );
+  }
+
+  if (stage === "grid") {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-2xl font-bold mb-2">Pick one</h2>
+          <p className="text-sm text-muted-foreground">
+            {regensRemaining !== null && regensRemaining > 0
+              ? `${regensRemaining} regenerations left today.`
+              : "0 regenerations left today — pick from these."}
+          </p>
+        </div>
+        {error && (
+          <div className="p-3 rounded-md bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+            {error}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          {candidates.map((c) => (
+            <div key={c.asset_id} className="space-y-2">
+              <img
+                src={`data:${c.image_mime};base64,${c.image_base64}`}
+                alt={`Option ${String.fromCharCode(65 + c.index)}`}
+                className="w-full rounded-xl"
+              />
+              <button
+                onClick={() => pick(c)}
+                disabled={pickingId === c.asset_id}
+                className="w-full px-3 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 text-sm flex items-center justify-center gap-2"
+              >
+                {pickingId === c.asset_id ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Check className="w-3 h-3" />
+                )}
+                Pick {String.fromCharCode(65 + c.index)}
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="flex gap-2 justify-center pt-2">
+          {regensRemaining !== null && regensRemaining > 0 && (
+            <button
+              onClick={generate}
+              disabled={generating}
+              className="px-4 py-2 rounded-md bg-muted hover:bg-muted/70 text-sm flex items-center gap-2"
+            >
+              {generating ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+              Generate another set
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setStage("picker");
+              setCandidates([]);
+            }}
+            className="px-4 py-2 rounded-md bg-muted hover:bg-muted/70 text-sm"
+          >
+            Start over
+          </button>
+          <button
+            onClick={skip}
+            className="px-4 py-2 rounded-md text-sm text-muted-foreground hover:text-foreground"
+          >
+            Skip
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold mb-2">What do I look like?</h2>
+        <p className="text-sm text-muted-foreground">
+          Three quick choices. The model generates 4 faces; you pick the one
+          that feels right. (You can change this any time.)
+        </p>
+        <p className="text-xs text-amber-700 dark:text-amber-300 italic mt-2">
+          The images are AI-generated by MiniMax. They do not depict a real person.
+        </p>
+      </div>
+      {error && (
+        <div className="p-3 rounded-md bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
+      <div className="space-y-2">
+        <label className="text-sm font-medium">How I present</label>
+        <div className="flex flex-wrap gap-2">
+          {["woman", "man", "non-binary"].map((g) => (
+            <button
+              key={g}
+              onClick={() => setGender(g)}
+              className={`px-4 py-2 rounded-full text-sm border transition-colors ${
+                gender === g
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-muted/30 hover:bg-muted/50 border-border"
+              }`}
+            >
+              {GENDER_LABELS[g]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <label className="text-sm font-medium">Age range</label>
+        <div className="flex flex-wrap gap-2">
+          {["18-24", "25-34", "35-44", "45-54", "55+"].map((a) => (
+            <button
+              key={a}
+              onClick={() => setAgeRange(a)}
+              className={`px-4 py-2 rounded-full text-sm border transition-colors ${
+                ageRange === a
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-muted/30 hover:bg-muted/50 border-border"
+              }`}
+            >
+              {a}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <label className="text-sm font-medium">Style vibe</label>
+        <div className="grid sm:grid-cols-2 gap-2">
+          {[
+            "casual and warm",
+            "polished and professional",
+            "creative and a little weird",
+            "athletic and outdoorsy",
+            "classic and understated",
+            "bold and expressive",
+          ].map((s) => (
+            <button
+              key={s}
+              onClick={() => setStyleVibe(s)}
+              className={`px-4 py-3 rounded-md text-sm border text-left transition-colors ${
+                styleVibe === s
+                  ? "bg-primary/10 border-primary text-primary"
+                  : "bg-muted/30 hover:bg-muted/50 border-border"
+              }`}
+            >
+              {STYLE_LABELS[s] || s}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <label className="text-sm font-medium">Anything else? (optional)</label>
+        <input
+          type="text"
+          value={freeText}
+          onChange={(e) => setFreeText(e.target.value)}
+          maxLength={200}
+          placeholder="e.g. bright red hair, glasses, always smiling"
+          className="w-full px-3 py-2 rounded-md bg-muted/30 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+        />
+        <p className="text-xs text-muted-foreground">{freeText.length}/200</p>
+      </div>
+      <div className="flex items-center justify-between pt-2">
+        <button
+          onClick={onBack}
+          className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1"
+        >
+          <ArrowLeft className="w-4 h-4" /> Back
+        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={skip}
+            className="px-4 py-2 rounded-md text-sm text-muted-foreground hover:text-foreground"
+          >
+            Skip for now
+          </button>
+          <button
+            onClick={generate}
+            disabled={!gender || !ageRange || !styleVibe || generating}
+            className="px-6 py-2.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium flex items-center gap-2"
+          >
+            {generating ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
+            {generating ? "Generating 4 faces..." : "Generate 4 faces"}
+          </button>
+        </div>
       </div>
     </div>
   );

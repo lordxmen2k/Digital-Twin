@@ -96,24 +96,31 @@ export default function ProfilePage() {
     }
   }
 
-  async function exportData() {
+  async function exportData(format: "json" | "markdown" | "html" | "pdf") {
     setExporting(true);
     setError(null);
     try {
       const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      const res = await fetch(`${baseUrl}/api/me/export`, {
-        credentials: "include",
-      });
+      const url =
+        format === "json"
+          ? `${baseUrl}/api/me/export`
+          : `${baseUrl}/api/exports/${format}`;
+      const res = await fetch(url, { credentials: "include" });
       if (!res.ok) throw new Error(`Export failed (${res.status})`);
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      const objUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url;
-      a.download = `digital-twin-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.href = objUrl;
+      // Pick the right extension + filename per format
+      const ext =
+        format === "markdown" ? "zip"
+        : format === "json" ? "json"
+        : format; // html, pdf
+      a.download = `twin-export-${new Date().toISOString().slice(0, 10)}.${ext}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      URL.revokeObjectURL(objUrl);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -287,16 +294,42 @@ export default function ProfilePage() {
           </p>
           <div className="flex flex-wrap gap-2 pt-2">
             <button
-              onClick={exportData}
+              onClick={() => exportData("json")}
               disabled={exporting}
               className="btn-ghost text-sm flex items-center gap-2"
             >
-              {exporting ? (
+              {exporting === false || (exporting as any) === "json" ? null : (
                 <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4" />
               )}
-              Download my data
+              <Download className="w-4 h-4" />
+              JSON
+            </button>
+            <button
+              onClick={() => exportData("markdown")}
+              disabled={exporting}
+              className="btn-ghost text-sm flex items-center gap-2"
+              title="Zip of .md files — importable into Obsidian, Bear, Notion"
+            >
+              <Download className="w-4 h-4" />
+              Markdown (.zip)
+            </button>
+            <button
+              onClick={() => exportData("html")}
+              disabled={exporting}
+              className="btn-ghost text-sm flex items-center gap-2"
+              title="Self-contained HTML — opens in any browser"
+            >
+              <Download className="w-4 h-4" />
+              HTML
+            </button>
+            <button
+              onClick={() => exportData("pdf")}
+              disabled={exporting}
+              className="btn-ghost text-sm flex items-center gap-2"
+              title="Paginated PDF (requires fpdf2 installed server-side)"
+            >
+              <Download className="w-4 h-4" />
+              PDF
             </button>
             <button
               onClick={deleteAccount}
@@ -311,6 +344,11 @@ export default function ProfilePage() {
               Delete my account
             </button>
           </div>
+          <p className="text-xs text-muted-foreground/80 italic">
+            Markdown = zip of .md files (Obsidian, Bear, Notion import).
+            HTML = self-contained archive, opens in any browser.
+            PDF requires the fpdf2 package on the server.
+          </p>
         </div>
       </section>
     </div>

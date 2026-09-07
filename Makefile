@@ -5,15 +5,16 @@
 # Most targets assume you've already run `bash scripts/start_dev.sh` once
 # (or at least have Postgres + the venv set up).
 
-.PHONY: help install test test-smoke test-unit migrate-up migrate-down \
+.PHONY: help install test test-smoke test-unit test-e2e test-v3 \
+        migrate-up migrate-down \
         migrate-stamp migrate-history migrate-revision reset clean lint \
         run-backend run-frontend status version
 
 help:  ## Show this help message
 	@echo "Digital Twin — available make targets:"
 	@echo ""
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*## .*$$' $(MAKEFILE_LIST) | sort | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 
 install:  ## Set up Python venv + install backend deps + run migrations
@@ -22,14 +23,25 @@ install:  ## Set up Python venv + install backend deps + run migrations
 run:  ## Start the full dev stack (backend + frontend + Docker containers)
 	bash scripts/start_dev.sh
 
-test:  ## Run all tests (smoke + unit)
-	cd backend && python -m pytest -v
+test:  ## Run all unit + smoke tests (via pure-Python runners; no pytest)
+	cd backend && bash tests/run_all.sh
 
 test-smoke:  ## Run only the end-to-end smoke tests
-	cd backend && python -m pytest tests/test_smoke.py -v
+	cd backend && python3 tests/run_e2e_smoke.py
 
-test-unit:  ## Run only the unit tests
-	cd backend && python -m pytest tests/test_config.py -v
+test-unit:  ## Run only the unit tests (per-test runner)
+	cd backend && bash tests/run_all.sh unit
+
+test-v3:  ## Run only the v3.x unit tests
+	cd backend && for t in run_look_tests run_video_tests run_exporter_tests \
+	  run_persona_modes_tests run_journal_tests run_memory_attachments_tests \
+	  run_mcp_tests run_compliance_tests run_voice_style_mirror_tests \
+	  run_pings_tests; do \
+	    python3 tests/$$t.py; \
+	  done
+
+test-e2e:  ## Run the end-to-end smoke against a live server
+	E2E_BASE_URL=http://localhost:8000 python3 backend/tests/run_e2e_smoke.py
 
 migrate-up:  ## Apply all pending DB migrations
 	cd backend && python -m app.db.migrate upgrade

@@ -114,6 +114,69 @@ class Twin(Base):
     # Memory summary
     memory_count: Mapped[int] = mapped_column(Integer, default=0)
 
+    # v2.1.0: Visual identity (look). The user picks a face/look that
+    # becomes the canonical reference for all future image generations.
+    # Generated, not uploaded (per ETHICS.md refusal 2.8). Null = the
+    # user has not picked a look yet; image gen proceeds without a
+    # reference (backward-compatible behavior from v1.2).
+    look_canonical_path: Mapped[str | None] = mapped_column(String(500))
+    # The prompt that generated the canonical image
+    look_style_prompt: Mapped[str | None] = mapped_column(Text)
+    # MiniMax generation seed for reproducibility
+    look_generation_seed: Mapped[int | None] = mapped_column(BigInteger)
+    # When the user picked this look
+    look_chosen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Prior looks, kept for a 30-day rollback window. List of file paths;
+    # the sidecar JSON at each path has the full prompt/seed/archived_at.
+    look_archived_paths: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
+    # v2.2.0: Daily video story (opt-in, default off per ETHICS.md 2.10).
+    # The APScheduler in main.py polls these columns to decide when
+    # to build a video for the user.
+    video_daily_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    video_daily_time: Mapped[str] = mapped_column(String(5), default="08:00")
+    video_daily_timezone: Mapped[str] = mapped_column(String(50), default="UTC")
+
+    # v3.2.0: Per-conversation persona mode (opt-in, default 'default').
+    # 4 modes: 'default' | 'focused' | 'playful' | 'sincere'. These
+    # are system-prompt modifiers, not new personalities. The twin's
+    # identity, voice, and memories are unchanged — only the
+    # surface tone shifts. See SPEC_V3_PRIVATE_SUITE.md section 2.
+    # There is intentionally NO 'romantic', 'professional', or
+    # 'roleplay' mode — these are out of scope per ETHICS.md
+    # (refusal 2.4: romantic framing; refusal 2.3: manufactured
+    # vulnerability).
+    persona_mode: Mapped[str] = mapped_column(String(20), default="default")
+    # When the user last changed the mode. Audit trail.
+    persona_mode_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # v3.3.0: Voice-memo journal (opt-in, default off per ETHICS.md 2.10).
+    # A private journal where the user can record thoughts that are NOT
+    # conversations with the twin. The journal is visible only to the
+    # user, never included in LLM context, and never exported unless
+    # explicitly requested. The video hook (journal_in_video) is a
+    # separate, narrower opt-in: the next-morning video can pull the
+    # most recent journal entry as a "what's on my mind" hook.
+    journal_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    journal_in_video: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # v3.5.0: MCP per-user tool enable/disable. The MCP server exposes
+    # 6 tools (send_message, search_memories, get_persona, generate_image,
+    # list_conversations, export). The user can disable any of them;
+    # the disabled list is stored here.
+    mcp_disabled_tools: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
+    # v3.7.0: Voice style mirroring (opt-in, default off per ETHICS.md 2.10).
+    # The twin can mirror 5 aspects of the user's style (catches,
+    # sentence length, punctuation, emoji usage, formality) but NOT
+    # 4 others (pronunciation, voice, distinctive humor, profanity
+    # amplification). The profile is updated weekly from the last
+    # 50 turns.
+    style_mirror_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The last computed style profile (JSONB blob). NULL = no profile
+    # computed yet. Updated weekly by the scheduler.
+    last_style_profile: Mapped[dict | None] = mapped_column(JSONB)
+
     # Relationships
     user: Mapped["User"] = relationship(back_populates="twin")
 
@@ -223,6 +286,24 @@ class Memory(Base):
     # How fast the memory decays. 0.0 = no decay (semantic), 1.0 = lose half its weight in 30 days
     decay_rate: Mapped[float] = mapped_column(Float, default=0.0)
 
+    # v3.4.0: Multi-modal attachment. Optional image attached to the
+    # memory. Hard rules:
+    # - The IMAGE is never sent to the LLM as raw bytes. Only the
+    #   text `content` (and `attachment_description`) reach the
+    #   orchestrator.
+    # - The image is shown to the user only when the memory is
+    #   recalled by the UI (via the GET endpoint serving bytes).
+    # - Total per-user storage is capped at 100MB (see
+    #   `MEMORY_ATTACHMENT_USER_CAP_BYTES` in the API layer).
+    # - Attachments are excluded from JSON exports by default.
+    attachment_path: Mapped[str | None] = mapped_column(String(500))
+    attachment_mime: Mapped[str | None] = mapped_column(String(50))
+    # Human-readable description of the image. This IS what the
+    # LLM gets. Set when the attachment is created (via the VLM).
+    attachment_description: Mapped[str | None] = mapped_column(Text)
+    # The raw bytes — never used by the LLM orchestrator
+    attachment_size_bytes: Mapped[int | None] = mapped_column(Integer)
+
 
 class VoiceProfile(Base):
     """A saved voice configuration the user can switch between."""
@@ -240,6 +321,57 @@ class VoiceProfile(Base):
     pitch: Mapped[int] = mapped_column(Integer, default=0)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class JournalEntry(Base):
+    """A private journal entry (v3.3.0). The user's private space for
+    thoughts that are NOT conversations with the twin.
+
+    Hard rules:
+    - Never included in LLM context automatically.
+    - Never exported unless the user explicitly exports the journal.
+    - The video hook (twin.journal_in_video) is a SEPARATE opt-in;
+      even when the user enables it, only the most recent entry's
+      TEXT is used (never audio, never full transcript).
+    - If the entry contains grief / mental-health content, the
+      narration is *about* the entry (e.g. "you've been reflective
+      this week"), not a re-narration of it.
+    """
+
+    __tablename__ = "journal_entries"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+
+    # The entry content
+    text: Mapped[str] = mapped_column(Text, default="")
+    # If the user sent a voice memo, the audio path on disk.
+    # Optional — text-only entries are valid.
+    audio_path: Mapped[str | None] = mapped_column(String(500))
+    audio_duration_s: Mapped[float | None] = mapped_column(Float)
+
+    # Mood: 'great' | 'okay' | 'meh' | 'low' | 'rough' (5 levels).
+    # Optional. The user can set it via /journal_mood.
+    mood: Mapped[str | None] = mapped_column(String(20))
+
+    # Tags: list of freeform strings. The user can add via /journal_tag.
+    # Used for filtering in /journal_browse.
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
+    # Set if the user explicitly marked "use in tomorrow's video".
+    # Single-use flag — the video scheduler clears it after using it.
+    use_in_next_video: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Audit
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class RefreshToken(Base):
@@ -301,6 +433,152 @@ class GeneratedImage(Base):
     # Timing
     generation_duration_ms: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    # v2.2.0: if this still is part of an assembled video, the
+    # twin_videos.id it belongs to. NULL = standalone image.
+    parent_video_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
     # Relationships
     user: Mapped["User"] = relationship()
+
+
+class TwinVideo(Base):
+    """A short video clip assembled from generated stills + narration.
+
+    Each row represents one finished or in-progress video. The actual
+    MP4 lives on disk in `data/twin_videos/<user_id>/<video_id>.mp4`;
+    the DB row holds the metadata and the cross-references to the
+    still images that compose it.
+
+    Triggered by either:
+    - 'scheduled': the daily-story APScheduler job, fires at the
+      user's chosen time (default 08:00 local).
+    - 'on_demand': the user ran /video or POST /api/video/generate.
+
+    Status flow:
+    'generating' -> 'ready' on success, 'generating' -> 'failed' on
+    unrecoverable error. The user's gallery filters out 'generating'
+    and shows 'failed' rows with the error message inline.
+    """
+
+    __tablename__ = "twin_videos"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # What triggered this video
+    trigger: Mapped[str] = mapped_column(String(20))  # "scheduled" | "on_demand"
+    # The narration script (LLM-generated, then TTS'd)
+    narration_text: Mapped[str] = mapped_column(Text)
+    narration_audio_path: Mapped[str] = mapped_column(String(500))
+    # The final MP4 path (set when status='ready')
+    video_path: Mapped[str | None] = mapped_column(String(500))
+    duration_s: Mapped[float] = mapped_column(Float, default=0.0)
+    aspect_ratio: Mapped[str] = mapped_column(String(10), default="9:16")
+    file_size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    # GeneratedImage IDs in scene order. The order matters: still
+    # #0 plays first, still #1 second, etc.
+    still_image_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # Telegram delivery tracking (set after send_video succeeds)
+    telegram_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    # 'generating' | 'ready' | 'failed'
+    status: Mapped[str] = mapped_column(String(20), default="generating")
+    error: Mapped[str | None] = mapped_column(Text)
+
+    # Relationships
+    user: Mapped["User"] = relationship()
+
+
+class TwinLookAsset(Base):
+    """An image that was ever a candidate for the user's twin's look.
+
+    Every face image the user generated in the 4-candidate grid picker
+    is stored here, regardless of whether they chose it. This table is
+    the source of truth for:
+    - 30-day rollback (when the user regenerates, the old canonical is
+      marked archived_at = NOW(); a cleanup job deletes archived rows
+      older than 30 days)
+    - 5-per-day regeneration cap (count today's rows by user_id)
+    - Future analytics on what looks get picked
+    """
+
+    __tablename__ = "twin_look_assets"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    is_canonical: Mapped[bool] = mapped_column(Boolean, default=False)
+    file_path: Mapped[str] = mapped_column(String(500))
+    style_prompt: Mapped[str] = mapped_column(Text)
+    generation_seed: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # When the canonical status was revoked (regenerate, reset to default).
+    # NULL = still in the rollback window. After 30 days, the cleanup job
+    # deletes the row AND the file on disk.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # True iff the user clicked "Pick this one" in the 4-candidate grid.
+    # Used to compute the pick rate (analytics-only, never leaves the
+    # user's local machine).
+    chosen_from_grid: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Relationships
+    user: Mapped["User"] = relationship()
+
+
+class Ping(Base):
+    """A proactive ping sent to the user (v3.8.0).
+
+    Hard constraints (enforced in code + tested):
+    1. At most 1 ping per calendar week per user.
+    2. The user must have explicitly enabled pings (opt-in).
+    3. No escalation: a 👍 ping doesn't lead to more pings.
+    4. No streaks: the UI never shows "X weeks in a row!".
+    5. Same LLM orchestrator path: pings are generated via the
+       normal chat flow, not a special "ping" prompt.
+    6. Text-only: pings are text messages, never voice/image.
+    7. "Good reason" gate: a check function decides if the ping
+       is worth sending.
+    """
+
+    __tablename__ = "pings"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    text: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(String(100))
+    iso_week: Mapped[str] = mapped_column(String(10), index=True)
+    feedback: Mapped[int | None] = mapped_column(Integer)  # +1=good, -1=bad, NULL=no response
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    user_replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped["User"] = relationship()
+
+
+class PingsSchedule(Base):
+    """Per-user schedule for proactive pings (v3.8.0)."""
+
+    __tablename__ = "pings_schedule"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, unique=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    preferred_day_of_week: Mapped[int] = mapped_column(Integer, default=0)  # 0=Mon..6=Sun
+    preferred_hour: Mapped[int] = mapped_column(Integer, default=10)  # 0..23
+    timezone: Mapped[str] = mapped_column(String(50), default="UTC")
+    # 0.0 = never ping even with a good reason; 1.0 = always ping
+    # when the gate approves. The feedback loop adjusts this by
+    # ±10% per month, capped at [0.0, 1.0].
+    adaptation_level: Mapped[float] = mapped_column(Float, default=0.5)
+    last_feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )

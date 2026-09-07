@@ -32,12 +32,28 @@ from app.core.config import get_settings
 from app.db.models import Conversation, Memory, Turn, Twin, User
 from app.db.session import AsyncSessionLocal
 from app.services.llm import OllamaClient
+from app.services.look import LookService
 from app.services.memory import MemoryService
 from app.services.persona import PersonaService
 from app.services.search import SearchService
 from app.services.twin import TwinService
 from app.services.voice_out import TTSService
 from app.services.voice_in import get_transcriber
+from app.bot.look_handlers import cmd_look, on_look_callback
+from app.bot.video_handlers import cmd_video, cmd_videos, cmd_video_settings
+from app.bot.journal_handlers import (
+    cmd_journal,
+    cmd_journal_browse,
+    cmd_journal_settings,
+    on_journal_callback,
+)
+from app.services.persona_modes import (
+    DEFAULT_MODE,
+    get_mode_description,
+    is_valid_mode,
+    list_modes,
+    normalize_mode,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +70,14 @@ Just send a voice message. I'll reply with a voice message. That's the whole poi
 /chat — start a fresh conversation
 /voice — change my voice (try different ones, set your favorite)
 /voices — hear samples of all available voices
+/look — set or change my visual look (v2.1)
+/video `<scene>` — make a short video of me (v2.2, needs /look first)
+/videos — see your recent videos (v2.2)
+/video_settings — daily story on/off (v2.2)
+/mode `[default|focused|playful|sincere]` — change my tone (v3.2)
+/journal `<text>` — private voice-memo journal (v3.3, send voice or /journal <text>)
+/journal_browse — see your recent journal entries
+/journal_settings — enable/disable the journal + video hook
 /forget — forget the last thing I said (and the memory of it)
 /memory — see what I remember about you
 /stats — how much I've learned
@@ -64,11 +88,13 @@ Just send a voice message. I'll reply with a voice message. That's the whole poi
 *Images*
 🖼 *Send me a photo* — I'll describe what I see and react to it
 🖼 *Ask for a picture* — I'll generate one and send it back ("send me a picture of the beach")
+🖼 *With a look set* — every picture features the same face I chose with /look
 
 *Tips*
 • Long-press a voice message to save it
 • Reply "not me" to any of my messages if I get something wrong — I'll learn
 • Use /voice to try a different voice for a day, or make it permanent
+• Use /look to pick a face; every image I send after that will look like me
 • Image generation takes 5-15s, vision takes 2-5s
 
 Have fun. I'm listening. 🎧"""
@@ -138,12 +164,34 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("settings", self._cmd_settings))
         self._app.add_handler(CommandHandler("upgrade", self._cmd_upgrade))
         self._app.add_handler(CommandHandler("image", self._cmd_image))
+        # v2.1.0: look command
+        self._app.add_handler(CommandHandler("look", cmd_look))
+        # v2.2.0: video commands
+        self._app.add_handler(CommandHandler("video", cmd_video))
+        self._app.add_handler(CommandHandler("videos", cmd_videos))
+        self._app.add_handler(CommandHandler("video_settings", cmd_video_settings))
+        # v3.2.0: persona mode command
+        self._app.add_handler(CommandHandler("mode", self._cmd_mode))
+        # v3.3.0: voice-memo journal
+        self._app.add_handler(CommandHandler("journal", cmd_journal))
+        self._app.add_handler(CommandHandler("journal_browse", cmd_journal_browse))
+        self._app.add_handler(CommandHandler("journal_settings", cmd_journal_settings))
         # Voice and text messages
         self._app.add_handler(MessageHandler(filters.VOICE, self._on_voice))
         self._app.add_handler(MessageHandler(filters.AUDIO, self._on_voice))
         self._app.add_handler(MessageHandler(filters.PHOTO, self._on_photo))
         self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_text))
         # Callback queries (button presses)
+        # v2.1.0: route look-prefixed callbacks to on_look_callback,
+        # everything else to the existing voice handler. Order matters
+        # in python-telegram-bot: first matching handler wins.
+        from telegram.ext import CallbackQueryHandler
+        self._app.add_handler(
+            CallbackQueryHandler(on_look_callback, pattern=r"^look_")
+        )
+        self._app.add_handler(
+            CallbackQueryHandler(on_journal_callback, pattern=r"^journal_")
+        )
         self._app.add_handler(CallbackQueryHandler(self._on_callback))
 
     # ------------------------------------------------------------------
@@ -351,6 +399,79 @@ class TelegramBot:
             "$9.99/mo or $19.99/mo for Plus\n\n"
             "_Payments coming soon. For now, this is free._",
             parse_mode=ParseMode.MARKDOWN,
+        )
+
+    async def _cmd_mode(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Persona mode picker (v3.2.0). /mode [default|focused|playful|sincere]
+
+        With no arg, shows the current mode + a button row of the 4 modes.
+        With an arg, sets the mode directly. Unknown values fall back to default.
+        """
+        user_tg = update.effective_user
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            if not user:
+                await update.effective_chat.send_message("Please complete onboarding first.")
+                return
+            twin = (await db.execute(select(Twin).where(Twin.user_id == user.id))).scalar_one()
+
+        # If a mode arg was given, set it directly
+        if context.args:
+            requested = context.args[0].lower()
+            if not is_valid_mode(requested):
+                # Show the picker so the user can see valid options
+                await self._show_mode_picker(update, twin)
+                return
+            new_mode = normalize_mode(requested)
+            twin.persona_mode = new_mode
+            twin.persona_mode_changed_at = datetime.now(timezone.utc)
+            async with AsyncSessionLocal() as db:
+                user2 = await self._get_user(db, user_tg.id)
+                twin2 = (await db.execute(select(Twin).where(Twin.user_id == user2.id))).scalar_one()
+                twin2.persona_mode = new_mode
+                twin2.persona_mode_changed_at = datetime.now(timezone.utc)
+                await db.commit()
+            await update.effective_chat.send_message(
+                f"🎚 Mode set to *{new_mode}*.\n"
+                f"_{get_mode_description(new_mode)}_\n\n"
+                f"All my replies from now on will be in this tone.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+            return
+
+        # No arg: show picker
+        await self._show_mode_picker(update, twin)
+
+    async def _show_mode_picker(self, update: Update, twin: Twin) -> None:
+        """Render the mode picker with the current mode marked."""
+        current = normalize_mode(twin.persona_mode)
+        modes = list_modes()
+        # Build button row: 2 per row
+        keyboard = []
+        row = []
+        for m in modes:
+            mode_name = m["mode"]
+            marker = "✓ " if mode_name == current else ""
+            row.append(
+                InlineKeyboardButton(
+                    f"{marker}{mode_name}",
+                    callback_data=f"mode_set:{mode_name}",
+                )
+            )
+            if len(row) == 2:
+                keyboard.append(row)
+                row = []
+        if row:
+            keyboard.append(row)
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        body = "🎚 *Persona mode*\n\n"
+        body += f"Current: *{current}* — _{get_mode_description(current)}_\n\n"
+        body += "Pick a mode:\n"
+        for m in modes:
+            body += f"• *{m['mode']}* — {m['description']}\n"
+        body += "\nModes only change my tone, not who I am or what I remember."
+        await update.effective_chat.send_message(
+            body, reply_markup=reply_markup, parse_mode=ParseMode.MARKDOWN
         )
 
     # ------------------------------------------------------------------
@@ -626,6 +747,29 @@ class TelegramBot:
         elif data == "voice_samples":
             await self._cmd_voices(update, context)
 
+        elif data.startswith("mode_set:"):
+            # v3.2.0: persona mode picker callback
+            _, requested = data.split(":", 1)
+            if not is_valid_mode(requested):
+                await query.message.reply_text("Unknown mode. Try /mode again.")
+                return
+            new_mode = normalize_mode(requested)
+            async with AsyncSessionLocal() as db:
+                user = await self._get_user(db, update.effective_user.id)
+                if not user:
+                    return
+                twin = (await db.execute(
+                    select(Twin).where(Twin.user_id == user.id)
+                )).scalar_one()
+                twin.persona_mode = new_mode
+                twin.persona_mode_changed_at = datetime.now(timezone.utc)
+                await db.commit()
+            await query.message.reply_text(
+                f"🎚 Mode set to *{new_mode}*.\n"
+                f"_{get_mode_description(new_mode)}_",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+
 
 # Standalone runner
 async def run_bot() -> None:
@@ -639,7 +783,10 @@ async def run_bot() -> None:
         search = SearchService()
         persona = PersonaService(llm)
         memory = MemoryService(llm)
-        twin = TwinService(llm=llm, tts=tts, memory=memory, persona=persona, search=search)
+        look = LookService()
+        twin = TwinService(
+            llm=llm, tts=tts, memory=memory, persona=persona, search=search, look=look
+        )
 
         bot = TelegramBot(twin)
         await bot.start()

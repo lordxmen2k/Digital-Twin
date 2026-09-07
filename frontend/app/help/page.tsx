@@ -282,9 +282,38 @@ export default function HelpPage() {
           <ul className="space-y-2 text-muted-foreground ml-4">
             <li>• <Link href="/settings/profile" className="text-primary hover:underline">Profile</Link> — change your name, link/unlink Telegram</li>
             <li>• <Link href="/settings/persona" className="text-primary hover:underline">Persona</Link> — edit what your twin knows about you, change its personality</li>
+            <li>• <Link href="/settings/persona/mode" className="text-primary hover:underline">Persona mode</Link> — change the tone (focused / playful / sincere)</li>
             <li>• <Link href="/settings/voice" className="text-primary hover:underline">Voice</Link> — pick a different voice for your twin</li>
+            <li>• <Link href="/settings/look" className="text-primary hover:underline">Look</Link> — pick a face for the twin's images</li>
+            <li>• <Link href="/settings/video" className="text-primary hover:underline">Video</Link> — daily story on/off</li>
+            <li>• <Link href="/settings/journal" className="text-primary hover:underline">Journal</Link> — private voice-memo journal (opt-in)</li>
+            <li>• <Link href="/settings/style-mirror" className="text-primary hover:underline">Style mirror</Link> — let the twin mirror 5 aspects of your style (opt-in)</li>
+            <li>• <Link href="/settings/pings" className="text-primary hover:underline">Pings</Link> — proactive weekly check-ins (opt-in)</li>
+            <li>• <Link href="/settings/mcp" className="text-primary hover:underline">MCP</Link> — plug your twin into Claude Desktop, Cursor, etc.</li>
             <li>• <Link href="/settings/memories" className="text-primary hover:underline">Memories</Link> — see everything your twin remembers; delete any you don't want it to know</li>
             <li>• <Link href="/settings/conversations" className="text-primary hover:underline">Conversations</Link> — read transcripts of past chats</li>
+          </ul>
+        </Section>
+
+        <Section title="Telegram bot commands">
+          <p className="text-muted-foreground">
+            Send these to your twin on Telegram. The full list is also
+            available via <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/help</code> in the bot.
+          </p>
+          <ul className="space-y-1.5 text-muted-foreground ml-4 mt-3 text-sm">
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/chat</code> — start a fresh conversation</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/voice</code> — change the voice</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/look</code> — pick or change the twin's visual look</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/video &lt;scene&gt;</code> — make a short video</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/videos</code> — see your recent videos</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/video_settings</code> — daily story on/off</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/mode</code> — change the tone (default / focused / playful / sincere)</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/journal</code> — private voice-memo journal (send a voice memo or text)</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/journal_browse</code> — list your recent journal entries</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/journal_settings</code> — enable/disable journal + video hook</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/forget</code> — forget the last conversation</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/memory</code> — see what the twin remembers</li>
+            <li>• <code className="text-foreground bg-white/10 px-1.5 py-0.5 rounded">/stats</code> — see learning progress</li>
           </ul>
         </Section>
 

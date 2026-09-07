@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.db.models import Conversation, GeneratedImage, Turn, Twin, User
 from app.services.image_gen import ImageGenService, GeneratedImage as GenImgResult
+from app.services.look import LookService, get_look_service
 from app.services.image_understand import ImageUnderstandService, ImageUnderstanding
 from app.services.llm import OllamaClient
 from app.services.memory import MemoryService
@@ -92,6 +93,7 @@ class TwinService:
         search: SearchService,
         image_gen: ImageGenService | None = None,
         image_understand: ImageUnderstandService | None = None,
+        look: LookService | None = None,
     ):
         self.llm = llm
         self.tts = tts
@@ -100,6 +102,10 @@ class TwinService:
         self.search = search
         self.image_gen = image_gen
         self.image_understand = image_understand
+        # v2.1.0: look service. Lazy default via get_look_service() so
+        # tests / scripts that don't pass one still work — the look
+        # path is purely additive (returns None if no canonical set).
+        self.look = look
         self.settings = get_settings()
 
     async def get_or_create_conversation(
@@ -174,7 +180,12 @@ class TwinService:
         conversation = await self.get_or_create_conversation(db, user)
 
         # Build context
-        system_prompt = twin.persona_prompt or "You are a friendly AI companion."
+        base_prompt = twin.persona_prompt or "You are a friendly AI companion."
+        # v3.2.0: append the persona-mode modifier (if any). The base
+        # prompt is preserved verbatim; the mode adds tone guidance
+        # on top. See services/persona_modes.py for the rules.
+        from app.services.persona_modes import build_system_prompt
+        system_prompt = build_system_prompt(base_prompt, twin.persona_mode)
 
         # ── v1.1: If user sent an image, analyze it first ──
         image_description: str | None = None
@@ -256,11 +267,25 @@ class TwinService:
         generated_image: GenImgResult | None = None
         if self.image_gen and self._wants_image(user_text):
             try:
+                # v2.1.0: Load the user's canonical look reference (if any)
+                # so MiniMax's subject_reference keeps the twin's face
+                # consistent across all generated images. If no look is
+                # set, this is None and image gen runs as before (v1.2
+                # backward-compatible behavior).
+                look_ref: bytes | None = None
+                if self.look is not None:
+                    try:
+                        look_ref = await self.look.get_reference_bytes(db, user)
+                    except Exception as e:
+                        logger.warning("look_ref_load_failed", error=str(e))
+                        look_ref = None
+
                 # Have the LLM write a more detailed image prompt for MiniMax
                 # based on the user's request and the conversation context.
                 image_prompt = await self._build_image_prompt(
                     user_request=user_text,
                     context=f"User said: {user_text}\nTwin replied: {twin_text}",
+                    preserve_subject=look_ref is not None,
                 )
                 # Determine aspect ratio: portrait for selfie/portrait requests,
                 # landscape for "view"/"scene", square for everything else.
@@ -269,6 +294,7 @@ class TwinService:
                 generated_image = await self.image_gen.generate(
                     prompt=image_prompt,
                     aspect_ratio=aspect,
+                    reference_image_bytes=look_ref,
                 )
                 # Persist to DB
                 img_row = GeneratedImage(
@@ -429,7 +455,9 @@ class TwinService:
         # Default
         return "1:1"
 
-    async def _build_image_prompt(self, user_request: str, context: str) -> str:
+    async def _build_image_prompt(
+        self, user_request: str, context: str, preserve_subject: bool = False
+    ) -> str:
         """Use the LLM to rewrite a user's casual request into a detailed
         image generation prompt. Falls back to the raw request if LLM fails.
 
@@ -439,6 +467,11 @@ class TwinService:
               turquoise water, soft white sand, a few palm trees casting long
               shadows, no people, cinematic lighting, 4k, shallow depth of
               field"
+
+        If `preserve_subject` is True (v2.1+), the prompt is suffixed
+        with a face-conservation instruction that pairs with the
+        `subject_reference` field sent to MiniMax. This tells the model
+        to keep the same face across the new scene.
         """
         try:
             detailed = await self.llm.generate(
@@ -461,10 +494,21 @@ class TwinService:
                 temperature=0.7,
                 max_tokens=150,
             )
-            return detailed.strip().strip('"').strip("'") or user_request
+            prompt = detailed.strip().strip('"').strip("'") or user_request
         except Exception as e:
             logger.warning("image_prompt_build_failed", error=str(e))
-            return user_request
+            prompt = user_request
+
+        # v2.1.0: if we have a canonical look reference, append a
+        # face-conservation instruction. MiniMax's subject_reference
+        # field is what actually preserves the face; this suffix just
+        # reinforces the intent in the prompt itself.
+        if preserve_subject:
+            prompt = (
+                f"{prompt}, "
+                f"same person as the reference, preserve face and hairstyle"
+            )
+        return prompt
 
     async def process_turn_with_image(
         self,

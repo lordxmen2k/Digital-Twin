@@ -68,6 +68,9 @@ async def lifespan(app: FastAPI):
 
     # Initialize twin service (depends on all the above)
     from app.services.twin import TwinService
+    from app.services.look import LookService
+
+    app.state.look = LookService()
 
     app.state.twin = TwinService(
         llm=app.state.llm,
@@ -77,6 +80,7 @@ async def lifespan(app: FastAPI):
         search=app.state.search,
         image_gen=app.state.image_gen,
         image_understand=app.state.image_understand,
+        look=app.state.look,
     )
 
     # Start the Telegram bot (polling mode in dev, webhook in prod)
@@ -98,6 +102,15 @@ async def lifespan(app: FastAPI):
         logger.warning("telegram_bot_token_not_set_bot_will_not_start")
         app.state.telegram_bot = None
 
+    # v2.2.0: start the daily video story scheduler
+    from app.services.scheduler import get_scheduler
+    try:
+        app.state.video_scheduler = get_scheduler()
+        app.state.video_scheduler.start()
+    except Exception as e:
+        logger.error("video_scheduler_start_failed", error=str(e))
+        app.state.video_scheduler = None
+
     logger.info("app_ready")
     yield
 
@@ -108,6 +121,11 @@ async def lifespan(app: FastAPI):
             await app.state.telegram_bot.stop()
         except Exception as e:
             logger.warning("telegram_bot_stop_failed", error=str(e))
+    if getattr(app.state, "video_scheduler", None):
+        try:
+            await app.state.video_scheduler.stop()
+        except Exception as e:
+            logger.warning("video_scheduler_stop_failed", error=str(e))
     await app.state.llm.__aexit__(None, None, None)
 
 
@@ -161,6 +179,30 @@ def create_app() -> FastAPI:
     app.include_router(conversations_router, prefix="/api/conversations", tags=["conversations"])
     app.include_router(images_router, prefix="/api/images", tags=["images"])
     app.include_router(telegram_webhook_router, prefix="/api/telegram", tags=["telegram"])
+    # v2.1.0: look endpoints
+    from app.api.look import router as look_router
+    app.include_router(look_router)
+    # v2.2.0: video endpoints
+    from app.api.video import router as video_router
+    app.include_router(video_router)
+    # v3.1.0: human-readable export formats
+    from app.api.exports import router as exports_router
+    app.include_router(exports_router)
+    # v3.2.0: persona mode toggle
+    from app.api.persona_mode import router as persona_mode_router
+    app.include_router(persona_mode_router)
+    # v3.3.0: voice-memo journal
+    from app.api.journal import router as journal_router
+    app.include_router(journal_router)
+    # v3.5.0: MCP server (localhost-only)
+    from app.api.mcp import router as mcp_router
+    app.include_router(mcp_router)
+    # v3.7.0: voice style mirroring
+    from app.api.style_mirror import router as style_mirror_router
+    app.include_router(style_mirror_router)
+    # v3.8.0: proactive pings
+    from app.api.pings import router as pings_router
+    app.include_router(pings_router)
 
     @app.get("/health")
     async def health():
