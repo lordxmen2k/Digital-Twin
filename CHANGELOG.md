@@ -4,6 +4,113 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.5.0] - 2026-09-07 — Companion entries + LearnedSkill primitive
+
+### Big-picture
+
+v4.5.0 ships 5 more reservoir entries (total 11) plus the
+**LearnedSkill primitive** — the per-user skill adaptation that
+makes the butler get better at producing output the user likes
+without the user having to write any config.
+
+The 5 new entries are all "companion" entries: tone is critical,
+the butler is helping not coaching, and every entry has an
+explicit opt-out path the user can take at any time.
+
+The LearnedSkill primitive is the foundation for v5.x's per-user
+skill adaptation. After 3+ feedback events on a base skill, the
+butler generates a per-user prompt patch that augments future
+invocations of the skill.
+
+### What landed
+
+**5 new reservoir entries** (total 11):
+- **`sleep_schedule_drift.yaml`** — zero health framing, gentle
+  wind-down nudge. Explicit opt-out ("back off tonight") pauses
+  the scenario until tomorrow evening.
+- **`deep_work_guard.yaml`** — companion DND, not coach. Floor of
+  1: butler always offers once, user can always decline.
+- **`friend_checkin_drift.yaml`** — memory-driven, no contact API.
+  Butler drafts the message; user reviews and sends.
+- **`group_plan_wrangler.yaml`** — calendar-math + group message
+  draft. Chains to `post_event_followup` at 7 days.
+- **`watchlist_curator.yaml`** — chains to `movie-recommendation`
+  skill when user wants a new-season/leave-soon update.
+
+**1 new skill** (`large-purchase-cooldown/SKILL.md`):
+- Big discretionary purchase → 24-72h check-in (not financial advice)
+- Sensitive domain: `money` (v4.1.0 disclaimer applied)
+- Hard caps: ONE check-in, ONE extension, max 1 in flight per user
+- Tone: friend who gently says "you sure?", not coach
+
+**1 new primitive** (`learned_skill.py`):
+- Per-user variant of a base skill, auto-generated from feedback
+- 7 hard rules: MIN_FEEDBACK=3, WINDOW=30d, MAX_PER_USER=10,
+  LRU_FALLBACK=90d, COST_MAX=$0.05, base skill NEVER modified
+- Pure functions: `is_skill_eligible_for_learned`, `is_patch_stale`,
+  `build_augmented_prompt`, `should_refresh_patch`,
+  `can_user_have_more_patches`
+
+**DB migration** `20260915_0005_companion_entries`:
+- New table: `learned_skill_patches` (per (user, base_skill) patch)
+- New column: `twins.focus_block_schedule` JSONB
+
+### Hard rules (all enforced + tested)
+
+The "no health framing" rule for `sleep_schedule_drift`:
+1. Opening MUST NOT contain "health" / "doctor" / "circadian" /
+   "deprivation" / "wellness" / "medical"
+2. The butler backs off completely if user says "stop nagging"
+3. Pause-until-tomorrow on explicit opt-out
+
+The "no coach-speak" rule for `deep_work_guard`:
+1. MUST NOT contain "discipline" / "deep work culture"
+2. Floor of 1: butler always offers once
+3. User can override the guard at any time
+
+The "no contact API" rule for `friend_checkin_drift`:
+1. Butler drafts the message; user reviews and sends
+2. MUST NOT contain "drift apart" / "longevity" / "studies show"
+3. Closing the scenario deletes the friend from the candidate list
+
+The "no financial advice" rule for `large-purchase-cooldown`:
+1. MUST pass the v4.1.0 money-domain disclaimer
+2. ONE check-in max, ONE extension max
+3. Max 1 cooldown in flight per user
+4. User can override at any time
+
+The "no base skill modification" rule for LearnedSkill:
+1. LearnedSkill is a per-user patch, stored separately
+2. Base skill is NEVER modified
+3. The LLM-judge generation costs $0.05 max
+4. Patch refresh requires 3+ new feedback events OR staleness (>90d)
+
+### Tests
+
+- 30 tests in `test_v45_entries.py` (tone + matcher + chaining +
+  required_context for the 5 new entries)
+- 18 tests in `test_learned_skill.py` (constants + eligibility +
+  stale + build_augmented_prompt + refresh + cap)
+- 48 v4.5.0 tests total, all passing
+- All 16 unit test runners + 63 e2e checks pass
+- Project total: 534 + 48 = 582 unit + 63 e2e = 645 (was 597 at v4.4.0)
+
+### Roadmap
+
+The user provided 26 reservoir scenarios in 2026-09-07. v4.5.0 ships
+5 of 13 pure-content scenarios as the first batch. The 8 remaining
+pure-content scenarios and 15 API-dependent scenarios are on the
+v4.6.0+ and v5.x roadmap respectively.
+
+### What's next
+
+- **v4.6.0** — 4-5 more pure-content reservoir entries
+  (morning-commute-check, package-tracking-merge, grocery-restock-predict,
+   weather-wardrobe, subscription-audit, post-event-followup, etc.)
+- **v5.0** — the API-dependent scenarios (Yelp, ticketmaster, flight
+  tracking, banking) plus the LearnedSkill prompt-rewriter actually
+  shipping to LLM invocations
+
 ## [4.4.0] - 2026-09-07 — Proposal-planner + movie-recommendation skill
 
 ### Big-picture
