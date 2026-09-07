@@ -106,6 +106,19 @@ class Twin(Base):
         JSONB, default=list
     )  # Cumulative learning from conversations
 
+    # v4.2.0 body schema (8 nullable columns, fully opt-in).
+    # The migration 20260915_0002_body_schema_and_tasks.py creates
+    # these columns. Each is None by default; the butler asks
+    # before persisting. No auto-detection from photos.
+    body_gender: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    body_height_cm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    body_weight_kg: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    body_top_size: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    body_bottom_size: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    body_shoe_size: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    body_fit_pref: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    body_favorite_pieces: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
     # Stats
     total_messages: Mapped[int] = mapped_column(Integer, default=0)
     total_conversations: Mapped[int] = mapped_column(Integer, default=0)
@@ -700,3 +713,209 @@ class SkillInvocation(Base):
     )
 
     user: Mapped["User"] = relationship()
+
+
+# ============================================================================
+# v4.2.0 — Tasks, ProactiveFlow, Goals, SkillFeedback, SkillProposal, body_schema
+# ============================================================================
+
+# ----- body_schema fields appended to the Twin model (additive migration) -----
+# These 8 fields are added in the v4.2.0 migration. We define them here
+# so SQLAlchemy is aware of them; the migration creates the actual
+# columns on the existing twins table.
+#
+# The pattern: SQLAlchemy declarative_base with Mapped[] on the same class.
+# We modify the existing Twin class to include these new fields.
+
+# ----- Task, ProactiveFlow, Goal, SkillFeedback, SkillProposal, SkillGapSignal -----
+
+class Task(Base):
+    """A long-running background unit of work (v4.2.0).
+
+    State machine: pending -> running -> awaiting_user -> done | failed | cancelled | expired.
+    """
+    __tablename__ = "tasks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    skill_id: Mapped[str] = mapped_column(
+        String(100), ForeignKey("skills.id", ondelete="CASCADE"), index=True
+    )
+    state: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    # The user message that started this task
+    input_json: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # The partial / final result so far
+    output_json: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # If state=awaiting_user, the questions the skill needs answered
+    clarifying_questions: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # The user's response to the clarifying questions (when answered)
+    user_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Audit
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    token_count: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Heartbeat for stuck-task detection (the worker updates this on each tick)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # If this task was spawned as a subtask of another
+    parent_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True
+    )
+
+    user: Mapped["User"] = relationship()
+
+
+class ProactiveFlow(Base):
+    """A multi-message proactive flow (v4.2.0).
+
+    State machine: pending -> asked -> responded -> done | expired | cancelled
+                  (with optional 'asked_again' intermediate)
+    """
+    __tablename__ = "proactive_flows"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # The reason: one of the 5 good reasons (never a forbidden reason)
+    trigger: Mapped[str] = mapped_column(String(50))
+    # The structured payload (e.g. event details, task id, etc.)
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # The messages exchanged (as a list of {role, text, sent_at})
+    messages: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    state: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    # 'pending' | 'asked' | 'asked_again' | 'responded' | 'skill_triggered' | 'done' | 'expired' | 'cancelled'
+    messages_sent: Mapped[int] = mapped_column(Integer, default=0)
+    # The 3 good reasons a flow can be paused per-type by the user
+    paused_by_user: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_user_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped["User"] = relationship()
+
+
+class Goal(Base):
+    """A user-stated life direction (v4.2.0)."""
+    __tablename__ = "goals"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    why_matters: Mapped[str | None] = mapped_column(Text, nullable=True)
+    state: Mapped[str] = mapped_column(String(20), default="active")
+    # 'active' | 'completed' | 'paused' | 'abandoned'
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    user: Mapped["User"] = relationship()
+
+
+class SkillFeedback(Base):
+    """Explicit user feedback on a skill's output (v4.2.0)."""
+    __tablename__ = "skill_feedback"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    skill_id: Mapped[str] = mapped_column(
+        String(100), ForeignKey("skills.id", ondelete="CASCADE"), index=True
+    )
+    skill_invocation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("skill_invocations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    feedback_type: Mapped[str] = mapped_column(String(20))
+    # 'positive' | 'negative' | 'clarification' | 'abandon'
+    feedback_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The user turn the feedback was on
+    turn_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class SkillProposal(Base):
+    """A proposed new skill OR proposed update to an existing skill (v4.2.0)."""
+    __tablename__ = "skill_proposals"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # The full proposed SKILL.md content (for new skills) or the
+    # proposed patch (for updates to existing skills).
+    proposed_skill_md: Mapped[str] = mapped_column(Text)
+    rationale: Mapped[str] = mapped_column(Text)
+    # How many gap signals triggered this proposal
+    evidence_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Sample messages that triggered the signals
+    evidence_sample: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    state: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    # 'pending' | 'accepted' | 'rejected' | 'postponed' | 'expired'
+    # For proposals to UPDATE an existing skill
+    target_skill_id: Mapped[str | None] = mapped_column(
+        String(100), ForeignKey("skills.id", ondelete="SET NULL"), nullable=True
+    )
+    # Diff against the current skill body, for display
+    diff_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the user postpones, this is set; the proposal is resurfaced later
+    postpone_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SkillGapSignal(Base):
+    """A signal that the user is asking for something no skill handles (v4.2.0)."""
+    __tablename__ = "skill_gap_signals"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # The topic (a short slug derived from the user's request, e.g. "logo-design")
+    topic: Mapped[str] = mapped_column(String(200), index=True)
+    # The user's original message that triggered this signal
+    sample_message: Mapped[str] = mapped_column(Text)
+    # Optional: the LLM's reasoning about why this could be a skill
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class UserPreferences(Base):
+    """Per-user preferences (v4.2.0). Single row per user.
+
+    Stores the user's tone mode (congruent | neutral) and the
+    'use my goals as context' toggle. The tone mode gates the
+    emotional-congruence check (per v4.1.0).
+    """
+    __tablename__ = "user_preferences"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    # emotional-congruence: 'congruent' (default) or 'neutral' (flat tone)
+    twin_tone_mode: Mapped[str] = mapped_column(String(20), default="congruent")
+    # Whether ProactiveFlow can reference the user's Goals
+    use_goals_as_context: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Whether the SkillEvaluator's proposal flow is enabled
+    skill_proposals_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Per-type opt-in for ProactiveFlow reasons (e.g. user can disable event reminders)
+    # JSON: {"user_mentioned_event": true, "user_asked_unanswered": true, ...}
+    proactive_flow_opt_ins: Mapped[dict] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
