@@ -79,6 +79,18 @@ class LearnedSkillPatch:
     last_refreshed_at: datetime
     # The base skill version this patch was generated against
     base_skill_version: str
+    # v4.6.0: structured prompt-rewriter overrides. The
+    # prompt-rewriter reads this to render a "user prefers /
+    # user avoids / tone" block at LLM-invocation time. Optional;
+    # older patches (generated before v4.6.0) won't have it.
+    # The expected shape is:
+    #   {
+    #     "prefer": list[str] | str,   # user-taste positives
+    #     "avoid":  list[str] | str,   # user-taste negatives
+    #     "tone":   str,               # soft tone direction
+    #   }
+    # Unknown keys are silently dropped by the rewriter.
+    prompt_overrides: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
