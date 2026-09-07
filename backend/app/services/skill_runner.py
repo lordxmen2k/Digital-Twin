@@ -41,7 +41,8 @@ from uuid import UUID
 
 from app.services.skill_loader import (
     RegisteredSkill,
-    SKILL_REGISTRY,
+    get,
+    is_loaded,
 )
 
 
@@ -247,7 +248,7 @@ def run(
             wires the runner in (v4.1.0 step 6).
     """
     t0 = time.perf_counter()
-    rs = SKILL_REGISTRY.get(skill_id)
+    rs = get(skill_id)
     if rs is None:
         return SkillResult(
             skill_id=skill_id, skill_version="", user_id=user_id, turn_id=turn_id,

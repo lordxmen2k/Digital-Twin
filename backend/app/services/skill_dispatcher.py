@@ -32,8 +32,8 @@ from typing import Final
 
 from app.services.skill_loader import (
     RegisteredSkill,
-    SKILL_REGISTRY,
     all_skills,
+    get,
     is_loaded,
 )
 
@@ -200,7 +200,7 @@ def dispatch(
 
     # --- Force override path ---
     if force_skill_id:
-        rs = SKILL_REGISTRY.get(force_skill_id)
+        rs = get(force_skill_id)
         if rs is None:
             return DispatchDecision(
                 kind=DispatchDecisionKind.NO_SKILL,
