@@ -182,8 +182,14 @@ def test_illegal_activity_refusal_blocks():
 # ---------------------------------------------------------------------------
 
 def test_sensitive_domains_closed_set():
+    # v4.7.0: 'third-party-data' was added for integration skills
+    # (Spotify, Strava, Notion, Todoist, Pocket). It signals
+    # "output derived from a 3rd-party API the user authorized"
+    # but does NOT require a disclaimer (the user already opted
+    # in by connecting).
     assert sensitive_mod.SENSITIVE_DOMAINS == frozenset({
-        "money", "legal", "medical", "investment"
+        "money", "legal", "medical", "investment",
+        "third-party-data",
     })
 
 

@@ -24,7 +24,12 @@ class SkillLoaderExtensionTests(unittest.TestCase):
         skill_loader.SKILL_REGISTRY = {}
         skill_loader._loaded_paths = set()
 
-    def test_all_5_skills_load(self):
+    def test_all_10_skills_load(self):
+        # v4.1.0: 3 (fridge-recipe, morning-brief, event-outfit)
+        # v4.4.0: +1 (movie-recommendation)
+        # v4.5.0: +1 (large-purchase-cooldown)
+        # v4.7.0: +5 (spotify-mood, strava-activity, notion-recall,
+        #              todoist-tasks, pocket-read-later)
         from pathlib import Path
         from app.services.skill_loader import load_all, all_skills
         load_all(Path(backend_dir / "app" / "skills"))
@@ -37,6 +42,11 @@ class SkillLoaderExtensionTests(unittest.TestCase):
                 "large-purchase-cooldown",
                 "morning-brief",
                 "movie-recommendation",
+                "notion-recall",
+                "pocket-read-later",
+                "spotify-mood",
+                "strava-activity",
+                "todoist-tasks",
             ],
         )
 

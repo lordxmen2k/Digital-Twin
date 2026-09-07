@@ -278,6 +278,7 @@ def run(
     base_system_prompt: str = "",
     llm_call=None,  # callable(prompt: str) -> (text: str, cost: float)
     learned_skill_patch: "LearnedSkillPatch | None" = None,
+    credentials_check=None,  # callable(user_id, service_id) -> bool
 ) -> SkillResult:
     """Run a skill.
 
@@ -299,6 +300,12 @@ def run(
             the base skill body has been sanitized. Defaults to None
             for callers that don't have access to the patch (e.g.
             legacy tests).
+        credentials_check: v4.7.0 callable that returns True iff
+            the user has an active stored credential for the
+            skill's `requires_credentials` service. Defaults to
+            None, which means "no check" (the runner skips the
+            credentials gate). Real wiring is in the chat
+            orchestrator; tests inject a stub.
     """
     t0 = time.perf_counter()
     rs = get(skill_id)
@@ -347,6 +354,36 @@ def run(
             refusals_evaluated=("requires_user_context",),
             duration_ms=int((time.perf_counter() - t0) * 1000),
         )
+
+    # v4.7.0: credentials check
+    if rs.spec.requires_credentials and credentials_check is not None:
+        from compliance.integrations import get_integration
+        service = rs.spec.requires_credentials
+        spec = get_integration(service)
+        display_name = spec.display_name if spec else service
+        # The credentials_check callable is passed in by the chat
+        # orchestrator. It returns True iff the user has an active
+        # credential for this service. If credentials_check is None
+        # (legacy callers), we skip the check — useful for tests
+        # that don't wire the vault.
+        if not credentials_check(user_id, service):
+            return SkillResult(
+                skill_id=skill_id, skill_version=rs.spec.version,
+                user_id=user_id, turn_id=turn_id,
+                text=(
+                    f"I can do that — I just need your {display_name} "
+                    f"key. Paste it at /settings/credentials and I'll "
+                    f"be ready."
+                ),
+                refused=True,
+                refusal_id="credentials-not-connected",
+                refusals_evaluated=("requires_credentials",),
+                clarify_first=(
+                    f"Connect your {display_name} account",
+                ),
+                clarify_first_pending=True,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
 
     # Build the augmented prompt
     prompt = _build_augmented_system_prompt(
