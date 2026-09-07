@@ -1,0 +1,64 @@
+scenario_id: birthday_gift_lead_time
+version: 0.1.0
+description: >
+  When the user mentions an upcoming birthday (with or without
+  a date), the butler offers to help with gift-idea flow with
+  enough lead time for shipping. Stores the birthday as a fact.
+  NOT a personal shopper, NOT a gift recommender engine — the
+  butler offers a frame and a 2-week shipping buffer, the user
+  makes the call.
+trigger:
+  match: regex
+  patterns:
+    - "((\w+)'s (birthday|b-?day)) (is|comes|is on) (\w+)"
+    - "(remind (me )?about (\w+)'s (birthday|b-?day))"
+    - "(don't let me forget (\w+)'s (birthday|b-?day))"
+    - "(birthday|gift|present) (for|idea) (\w+)"
+    - "((i|we) (need|have) to (get|find|buy) (a |an )?(gift|present|birthday) (for )?(\w+))"
+    - "birthday_gift_lead_time_chain"
+opening: |
+  Got it. When's the birthday? And is there anything you know
+  they'd like, or want me to help you brainstorm? Shipping
+  usually wants 5-7 business days, so the sooner we pick
+  something the better.
+tone: |
+  Helpful, warm, no pressure. The butler helps the user think
+  through a gift without becoming a recommender. NEVER "based
+  on my analysis" / "here's what I recommend" / "they would
+  love" / "perfect gift." The user knows the recipient; the
+  butler offers a frame + a shipping deadline. Tone check:
+  must NOT contain "I recommend" / "they would love" /
+  "perfect gift" / "based on my analysis" / "you should get."
+branches:
+  - match: "(yes|yeah|sure|please|help|ideas|brainstorm)"
+    action:
+      text: "What's the budget, and what are they into? I'll put together a few threads to pull on."
+  - match: "(no|nope|skip|i've got it|i know what to get)"
+    action:
+      text: "All good. Just say the word if you want help later."
+      close: true
+  - match: "(budget|\\$\\d+|under|around) (\\$?\\d+)"
+    action:
+      text: "Got it. Any specific interests, or a vibe (practical, fun, cozy, splurgy)?"
+  - match: "(cancel|remove|delete|stop tracking)"
+    action:
+      text: "Got it. Removed from the list."
+      close: true
+patience:
+  initial_messages: 2
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags:
+  - companion
+  - birthday
+  - gift-idea
+  - no-recommendation
+  - opt-out-friendly
+  - uses-user-stated-facts
