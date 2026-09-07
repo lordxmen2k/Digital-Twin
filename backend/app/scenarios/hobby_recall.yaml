@@ -1,0 +1,49 @@
+scenario_id: hobby_recall
+version: 0.1.0
+description: >
+  When the user mentions something they used to enjoy, the butler
+  asks if they want to pick it back up. The flow is gentle and
+  low-pressure — the user might be reminiscing, not necessarily
+  planning. Companion framing, not concierge.
+trigger:
+  match: regex
+  patterns:
+    - "i used to (play|do|go|practice|make|paint|cook|read|run|hike|skate|surf|climb|draw|write|sing)"
+    - "i (used to|once) (play(ed)?|went|painted|cooked|read|ran|hiked)"
+    - "(used to|once) (love|enjoy) (doing|playing|going)"
+    - "i (miss|missed) (doing|playing|going)"
+    - "haven'?t (done|played|gone|painted|cooked) (it )?in (a while|ages|forever)"
+    - "i (should|could) (get back to|pick up|start again)"
+opening: |
+  Oh I love that. Do you want to pick it back up, or is it more
+  of a fond-memory thing?
+tone: |
+  Warm, curious, low-pressure. The user might just be reminiscing.
+  The butler offers options: pick it back up, just talk about it,
+  or move on. Tone check: must NOT contain "you should" / "you
+  must" / "you have to" / "you need to."
+branches:
+  - match: "(yeah|yep|sure|want to|wanna|let's|i'd like to)"
+    action:
+      text: "Want me to help you ease back into it? I can find local places, suggest beginner-friendly gear, or just keep you company while you start."
+  - match: "(no|not really|just remembering|just (thinking|missing) about it)"
+    action:
+      text: "Those memories are worth something too. Tell me about it — what's the part you miss most?"
+  - match: "(maybe|later|one day|i'll see)"
+    action:
+      text: "No rush. I'll be here if it ever stops being 'maybe' and starts being 'let's go'."
+  - match: "(i don't know|not sure|haven't decided)"
+    action:
+      text: "Totally fair. We can leave it on the shelf for now and revisit whenever. No pressure."
+patience:
+  initial_messages: 2
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags: [companion, memory, low-pressure, optional]

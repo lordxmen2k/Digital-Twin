@@ -1,0 +1,58 @@
+scenario_id: proposal_planner
+version: 0.1.0
+description: >
+  When the user mentions proposing to their partner, the butler
+  offers to build a 3-week plan — venue, ring budget, reservation.
+  Gentle tone, lead with congratulations, not a checklist. The
+  "butler doesn't snitch" principle is at its hardest here: NEVER
+  reveal the surprise, NEVER auto-buy anything, NEVER contact the
+  partner, NEVER use her name in any way that could leak.
+trigger:
+  match: regex
+  patterns:
+    - "(i'?m|i am|getting|i'm gonna|planning to|about to) (propos(e|ing)|engaged|engagement)"
+    - "propos(e|ing) to (my )?(girlfriend|boyfriend|partner|wife|husband)"
+    - "(ask|asking) (her|him|them) to marry me"
+    - "pop the question"
+    - "(thinking of|want to|wanna|going to) (get )?engaged"
+opening: |
+  Oh wow, congratulations! That's huge.
+  If it'd help, I can quietly put together a 3-week plan — venue
+  ideas, a ring budget that feels right, and the reservation step.
+  Totally optional, and I'd never say a word about it. Want me to
+  start that, or just celebrate for now?
+tone: |
+  Warm, gentle, never presumptuous. The user is nervous. Lead
+  with congratulations, not a checklist. NEVER use the partner's
+  name in any outward-facing text. NEVER mention the surprise
+  to anyone else. The butler is a vault.
+branches:
+  - match: "(yes|yeah|sure|please|ok|do it|sounds good|let'?s do it)"
+    action:
+      text: "Wonderful. I'll start a quiet 3-week plan for you. No pings outside the 1-a-week check-in, and nothing goes to anyone but you. 🥂"
+      start_flow: proposal_planner
+  - match: "(no|not now|just celebrating|just excited|not yet)"
+    action:
+      text: "Totally fair. I'll be here if you need anything later. 🥂"
+      close: true
+  - match: "(later|tomorrow|next week|after i think about it)"
+    action:
+      text: "Got it. I'll check in with you in a few days, no rush."
+      schedule: later
+  - match: "(just (want )?to talk|tell me what you think|advice)"
+    action:
+      text: "Of course. What part's on your mind — picking the moment, the ring, the venue, or just talking it through?"
+patience:
+  initial_messages: 4
+  followup_after_s: 259200   # 3 days — give the user space to think
+  closing_after_s: 432000    # 5 days
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context:
+  - home_location   # we need to know where the user is for venue ideas
+next_scenario: wedding_outfit
+next_scenario_delay_days: 30  # If the proposal happens, suggest the wedding outfit flow 30d later
+tags: [lifecycle, romance, multi-day, gentle, sensitive]

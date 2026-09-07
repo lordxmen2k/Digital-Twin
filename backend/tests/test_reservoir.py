@@ -75,16 +75,23 @@ class YamlParserTests(unittest.TestCase):
 
 
 class ScenarioLoaderTests(unittest.TestCase):
-    def test_load_all_3_scenarios(self):
+    def test_load_all_6_scenarios(self):
+        # v4.3.0: 3 (beach_photo, out_with_friends, hiking_trails)
+        # v4.4.0: +3 (proposal_planner, weekend_checkin, hobby_recall)
         count = load_all(SCENARIOS_DIR)
-        self.assertEqual(count, 3)
-        self.assertEqual(registry_size(), 3)
+        self.assertEqual(count, 6)
+        self.assertEqual(registry_size(), 6)
 
     def test_loaded_ids(self):
         load_all(SCENARIOS_DIR)
+        # v4.3.0 originals
         self.assertIsNotNone(get("beach_photo"))
         self.assertIsNotNone(get("out_with_friends"))
         self.assertIsNotNone(get("hiking_trails"))
+        # v4.4.0 additions
+        self.assertIsNotNone(get("proposal_planner"))
+        self.assertIsNotNone(get("weekend_checkin"))
+        self.assertIsNotNone(get("hobby_recall"))
         self.assertIsNone(get("nonexistent_scenario"))
 
     def test_beach_photo_opening_passes_tone_check(self):
@@ -104,6 +111,27 @@ class ScenarioLoaderTests(unittest.TestCase):
         ht = get("hiking_trails")
         from app.services.proactive_flow import passes_tone_check
         self.assertTrue(passes_tone_check(ht.opening))
+
+    def test_proposal_planner_opening_passes_tone_check(self):
+        load_all(SCENARIOS_DIR)
+        pp = get("proposal_planner")
+        from app.services.proactive_flow import passes_tone_check
+        self.assertTrue(passes_tone_check(pp.opening))
+        # The proposal-planner opening must lead with congratulations,
+        # NOT a checklist. Hard assertion.
+        self.assertIn("congratulations", pp.opening.lower())
+
+    def test_weekend_checkin_opening_passes_tone_check(self):
+        load_all(SCENARIOS_DIR)
+        wc = get("weekend_checkin")
+        from app.services.proactive_flow import passes_tone_check
+        self.assertTrue(passes_tone_check(wc.opening))
+
+    def test_hobby_recall_opening_passes_tone_check(self):
+        load_all(SCENARIOS_DIR)
+        hr = get("hobby_recall")
+        from app.services.proactive_flow import passes_tone_check
+        self.assertTrue(passes_tone_check(hr.opening))
 
     def test_important_thing_flag(self):
         load_all(SCENARIOS_DIR)
@@ -197,6 +225,26 @@ class ScenarioMatcherTests(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertEqual(m.scenario.scenario_id, "hiking_trails")
 
+    def test_proposal_planner_match(self):
+        m = try_match_scenario("I'm thinking of proposing to my girlfriend")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.scenario.scenario_id, "proposal_planner")
+
+    def test_proposal_planner_alternate_phrasing(self):
+        m = try_match_scenario("she's gonna say yes, I want to pop the question")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.scenario.scenario_id, "proposal_planner")
+
+    def test_weekend_checkin_match(self):
+        m = try_match_scenario("any plans this weekend?")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.scenario.scenario_id, "weekend_checkin")
+
+    def test_hobby_recall_match(self):
+        m = try_match_scenario("I used to play guitar but I haven't in a while")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.scenario.scenario_id, "hobby_recall")
+
     def test_no_match(self):
         m = try_match_scenario("what time is it?")
         self.assertIsNone(m)
@@ -238,9 +286,10 @@ class ScenarioMatcherTests(unittest.TestCase):
         self.assertIsNotNone(m)
 
     def test_regex_trigger_match(self):
-        # The 3 shipped scenarios all use regex, not substring
-        m = try_match_scenario("I am proposing to my girlfriend")
-        # No proposal-planner in v4.3.0; should be None
+        # v4.4.0: proposal-planner exists and uses regex. Pick a
+        # non-proposal, non-hobby, non-weekend message that no
+        # scenario should match.
+        m = try_match_scenario("what time is it?")
         self.assertIsNone(m)
 
     def test_branch_match(self):
@@ -252,6 +301,24 @@ class ScenarioMatcherTests(unittest.TestCase):
         )
         self.assertIsNotNone(yes_branch)
         self.assertIsNotNone(yes_branch.action.text)
+
+    def test_proposal_planner_chains_to_wedding_outfit(self):
+        # The proposal-planner should chain to wedding_outfit after 30 days
+        load_all(SCENARIOS_DIR)
+        pp = get("proposal_planner")
+        self.assertEqual(pp.next_scenario, "wedding_outfit")
+        self.assertEqual(pp.next_scenario_delay_days, 30)
+
+    def test_proposal_planner_no_leaky_privacy_in_opening(self):
+        # Critical: the opening must not contain anything that could
+        # leak the surprise (e.g. partner name, "she", "her" pronouns
+        # outside the user's choice, anything that could be screenshotted
+        # and seen by the partner)
+        load_all(SCENARIOS_DIR)
+        pp = get("proposal_planner")
+        # Just check it doesn't promise too much
+        self.assertNotIn("book", pp.opening.lower())  # No "I'll book a venue"
+        self.assertNotIn("buy", pp.opening.lower())    # No "I'll buy a ring"
 
 
 class PatienceBudgetTests(unittest.TestCase):

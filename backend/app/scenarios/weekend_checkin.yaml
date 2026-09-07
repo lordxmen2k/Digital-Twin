@@ -1,0 +1,54 @@
+scenario_id: weekend_checkin
+version: 0.1.0
+description: >
+  Friday morning, the butler asks if the user has any weekend
+  plans. Companion framing, not concierge. The user can say
+  "nothing planned" and the butler offers ideas, or "got plans"
+  and the butler offers help (outfit, gift, transport, etc.).
+trigger:
+  match: regex
+  patterns:
+    - "(any|some|got) (plans )?(for )?(this )?weekend"
+    - "weekend plans"
+    - "(this )?(saturday|sunday) (plans|to do)"
+    - "(do you|got any) (suggestions|ideas) for (this )?weekend"
+    - "what (are|to do) (your|my) weekend"
+    - "any (weekend|this weekend) plans"
+opening: |
+  Friday! Got any plans this weekend, or are you winging it?
+tone: |
+  Friendly, low-pressure. Not "let me fill your calendar." If
+  the user has plans, the butler offers help (transport, outfit,
+  gift, etc.). If not, the butler offers ideas without being a
+  concierge. Tone check: must NOT contain "you should" / "you
+  must" / "you have to."
+branches:
+  - match: "(yeah|yep|sure|got plans|busy|going out|hanging out)"
+    action:
+      text: "Nice! Where to — friends, family, a date, or just out and about? If I can help with anything (outfit, transport, a gift), just say the word."
+  - match: "(no|nope|nothing|nada|chill|relaxing|home)"
+    action:
+      text: "Sometimes that's the move. Want me to throw out a few ideas, or just leave you be?"
+  - match: "(i don't know|maybe|thinking|haven't decided)"
+    action:
+      text: "Fair. If you'd like, I can find a few local things — events, hikes, beaches, that kind of thing. Or you can pick a vibe (low-key, active, food, social) and I'll narrow it down."
+  - match: "(sure|yes|throw (some )?out|go for it|ideas please)"
+    action:
+      text: "Got it. Any vibe you're leaning toward — outdoorsy, food, a show, something social?"
+  - match: "(leave me be|alone|nothing|stop)"
+    action:
+      text: "All good. Have a great weekend."
+      close: true
+patience:
+  initial_messages: 2
+  followup_after_s: 0  # No followup — Friday check-in is one-shot
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context:
+  - home_location  # to know which "local" events to suggest
+next_scenario: null
+tags: [companion, weekend, low-pressure, optional]

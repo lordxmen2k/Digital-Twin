@@ -29,6 +29,11 @@ VALID_SENSITIVE_DOMAINS: Final[frozenset[str | None]] = frozenset({
 # the skill's Clarify First prompts.
 VALID_REQUIRES_USER_CONTEXT: Final[frozenset[str]] = frozenset({
     "body_schema", "persona", "memories", "events", "goals",
+    # v4.4.0 additions
+    "streaming_services",   # for movie-recommendation
+    "genre_preferences",    # for movie-recommendation
+    "rideshare_preference", # for out_with_friends scenario
+    "home_location",        # for any location-aware flow
 })
 
 # Cost estimate bounds. max_usd < 0.001 is meaningless; > 10.00 is too
@@ -189,12 +194,58 @@ def _parse_simple_yaml(text: str) -> dict:
         elif value == "null" or value == "~":
             out[key] = None
         else:
+            # v4.4.0: inline flow-style list, e.g. [a, b, "c d"]
+            if value.startswith("[") and value.endswith("]"):
+                inner = value[1:-1].strip()
+                if inner == "":
+                    out[key] = []
+                else:
+                    items = _split_flow_list(inner)
+                    out[key] = items
+                i += 1
+                continue
             try:
                 out[key] = float(value) if "." in value else int(value)
             except ValueError:
                 out[key] = value
         i += 1
     return out
+
+
+def _split_flow_list(inner: str) -> list:
+    """Split a flow-style YAML list body like 'a, b, "c d"' into ['a', 'b', 'c d'].
+
+    Handles quoted strings (single or double) and unquoted bare words.
+    Commas inside quoted strings are preserved.
+    """
+    items: list = []
+    cur = []
+    in_quote: str | None = None  # '"' or "'" or None
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if in_quote:
+            if ch == in_quote:
+                # Closing quote
+                in_quote = None
+            else:
+                cur.append(ch)
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            i += 1
+            continue
+        if ch == ",":
+            items.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    if cur:
+        items.append("".join(cur).strip())
+    return [it for it in items if it]
 
 
 def _split_frontmatter_and_body(text: str) -> tuple[str, str]:

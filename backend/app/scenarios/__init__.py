@@ -101,6 +101,7 @@ class Scenario:
     important_thing: bool
     required_context: tuple[str, ...] = field(default_factory=tuple)
     next_scenario: str | None = None
+    next_scenario_delay_days: int | None = None
     tags: tuple[str, ...] = field(default_factory=tuple)
     # Pre-compiled regexes (for performance)
     _compiled_patterns: tuple[re.Pattern, ...] = field(default_factory=tuple)
@@ -251,6 +252,7 @@ def _parse_scenario(raw: dict[str, Any], source: str) -> Scenario:
         important_thing=raw.get("important_thing", False),
         required_context=tuple(raw.get("required_context", ())),
         next_scenario=raw.get("next_scenario"),
+        next_scenario_delay_days=raw.get("next_scenario_delay_days"),
         tags=tuple(raw.get("tags", ())),
         _compiled_patterns=compiled,
     )
