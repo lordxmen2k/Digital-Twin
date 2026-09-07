@@ -4,6 +4,176 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.2.0] - 2026-09-07 — Tasks, ProactiveFlow, SkillEvaluator
+
+### Big-picture
+
+v4.2.0 turns the v4.1.0 Skill primitive into a usable runtime. Three
+new primitives: **Task** (long-running background work), **ProactiveFlow**
+(multi-message state machine for wedding-style reminders), **SkillEvaluator**
+(always-on learning loop that proposes new skills). Plus body_schema
+for the event-outfit skill, and the first 3 skills ship
+(fridge-recipe, morning-brief, event-outfit).
+
+The headline: the butler now actually DOES things, not just matches.
+It runs multi-step tasks in the background, pings you with context
+about your events, and quietly proposes new skills when you keep
+asking for the same thing.
+
+### What landed
+
+**7 new tables** (purely additive migration `20260915_0002_body_schema_and_tasks`):
+- `tasks` — long-running background work, state machine
+- `proactive_flows` — multi-message state machine for wedding reminders
+- `goals` — user-stated life directions
+- `skill_feedback` — explicit 👍/👎/clarification feedback
+- `skill_proposals` — proposed new or updated skills (max 3/user/month)
+- `skill_gap_signals` — signals that a request type has no skill yet
+- `user_preferences` — per-user tone mode + opt-ins
+
+**8 new body_schema columns on twins** (fully opt-in, NULL-allowed):
+- `body_gender`, `body_height_cm`, `body_weight_kg`
+- `body_top_size`, `body_bottom_size`, `body_shoe_size`
+- `body_fit_pref`, `body_favorite_pieces` (JSONB array, max 20)
+
+**3 new services** (pure logic, tested without I/O):
+- `task_runner.py` — Task state machine, 60s poll scheduler
+  - 7 hard rules: 1 task per user, $0.50/30min/50K tokens, etc.
+- `proactive_flow.py` — multi-message flow state machine
+  - 7 hard rules: 3 messages max, 1 active per user, v3.8.0
+    1-ping/week channel, per-type opt-in, tone check, etc.
+  - 5 good reasons: user_mentioned_event, user_asked_unanswered,
+    user_inactive_too_long, task_awaiting_user, skill_proposal_pending
+  - 6 forbidden reasons: user_engagement_low, re_engagement,
+    streak_break, miss_you, free_trial_ending, boost_usage
+  - `passes_tone_check()` — "would a real butler say this?"
+- `skill_evaluator.py` — always-on learning loop
+  - 5 hard rules: 3-signal threshold, 30-day window, 3-proposals/
+    month, edit-before-accept, <50ms overhead
+  - `is_2turn_reask` — the conservative implicit negative signal
+  - `decide_gap_signal` — heuristic-based gap detection
+  - `should_generate_proposal` — threshold check
+  - `evaluate_turn` — the single per-turn evaluation entry point
+
+**2 background scheduler modules**:
+- `scheduler_tasks.py` — ProactiveFlow scheduler (60s poll, 90s
+  due window, tone check on every outgoing message)
+- `v42_background.py` — unified weekly envelope (single source of
+  truth for which message types count against v3.8.0 1-ping/week cap)
+
+**3 first skills** (as `SKILL.md` files in `backend/app/skills/`):
+- `fridge-recipe` — photo of fridge → 3 recipe cards
+- `morning-brief` — daily 3-bullet brief at the user's time
+- `event-outfit` — 3 outfits for an upcoming event (the wedding-flow
+  skill proper, uses body_schema)
+
+**9 HTTP API endpoints** (under `/api/v42`):
+- `GET /tasks`, `POST /tasks/{id}/cancel`
+- `GET /flows`, `POST /flows/{id}/pause`
+- `GET /goals`, `POST /goals`
+- `GET /proposals`, `POST /proposals/{id}/accept`, `POST /proposals/{id}/reject`
+
+**5 frontend settings pages**:
+- `/settings/tasks` — list + cancel
+- `/settings/flows` — list + pause, with TRIGGER_LABELS
+- `/settings/goals` — add + list
+- `/settings/proposals` — accept/reject with diff preview
+- `/settings/morning-brief` — enable toggle, time picker, day chips
+
+**5 bot commands**: `/tasks`, `/flows`, `/goals`, `/skill_proposals`,
+`/morning_brief`. /help and /settings updated to list them.
+
+**Chat orchestrator hook**: `SkillEvaluator` runs on every turn
+after the SkillDispatcher. Silent accumulation of gap signals +
+feedback. Never chatty "want me to make this a skill?" prompts.
+
+### Hard rules (all enforced + tested)
+
+1. **MAX_TASKS_PER_USER=1** — only 1 background task per user at a time
+2. **TASK_COST_MAX_USD=$0.50, TASK_DURATION_MAX_S=30min, TASK_TOKEN_MAX=50K**
+3. **TASK_MAX_RETRIES=1, TASK_RETRY_BACKOFF_S=60, TASK_CLAIM_TIMEOUT_S=60**
+4. **TASK_EXPIRY_DAYS=14** for tasks in awaiting_user state
+5. **MAX_MESSAGES_PER_FLOW=3** (initial + 1 follow-up + closing)
+6. **MAX_ACTIVE_FLOWS_PER_USER=1** — no stacking
+7. **FLOW_ROUTING via v3.8.0 1-ping/week channel** (no new ping surface)
+8. **FLOW_OPT_IN_PER_TYPE = True** (first-time: ask user)
+9. **Tone check `passes_tone_check()`** on every outgoing flow message
+10. **GAP_SIGNAL_THRESHOLD=3, GAP_SIGNAL_WINDOW_DAYS=30**
+11. **PROPOSAL_MAX_PER_USER_PER_MONTH=3**
+12. **EVALUATOR_OVERHEAD_MS<50** (target, hard cap <100)
+13. **The twin NEVER auto-creates or auto-updates a skill** — only PROPOSES
+14. **body_schema is fully opt-in per field, no auto-detection from photos**
+15. **LRU cap of 20 on body_favorite_pieces**
+16. **No cross-user body_schema data sharing**
+17. **Skill descriptions 20-500 chars, body ≥200 chars**
+18. **20 refusals total** (10 v3.6.0 + 5 brand + 4 "anything bad" + emotional-congruence)
+   - Note: design note said "20" but actual count is 19 (10 + 9). Test gate `TOTAL_REFUSAL_COUNT == 19` asserts the truth.
+
+### Tests
+
+- **7 new test files** (v4.2.0)
+- **120 new v4.2.0 tests**
+- **All 12 v3.x/v4.1.0 test runners still pass** (no regressions)
+- **63 e2e checklist items** pass in static mode
+- **Project total: 351 + 120 = 471 unit tests + 63 e2e = 534 checks** (v4.1.0 was 351 + 63 = 414)
+
+### Migration
+
+```bash
+cd backend
+alembic upgrade head  # applies 20260915_0002_body_schema_and_tasks
+```
+
+No code changes required to existing v4.1.0 data. The body_schema
+columns are added with NULL allowed, so existing twins have all
+body_* fields set to NULL until the user explicitly opts in.
+
+### What's next
+
+- **v4.3.0** — stock-research skill (3rd user example: "look up [ticker]"), borghei/finance-business-investment-advisor scripts
+- **v4.4.0** — morning-brief skill in production (with 60s cron + per-user config)
+- **v4.5.0** — event-outfit + body_schema + LearnedSkill primitive (the wedding flow proper)
+- **v4.6.0** — polish + branch merge
+
+## [4.1.0] - 2026-09-07 — Skills foundation (Skill, Task, Goal primitives)
+
+### Big-picture
+
+v4.1.0 introduces the Skill primitive. The butler can now load
+SKILL.md files (YAML frontmatter + Markdown body), match user
+messages to skills by semantic similarity, run skills with cost
+caps, and refuse 20 different categories of bad content. v4.1.0
+ships with the loader + dispatcher + runner + 2 settings pages
++ 4 HTTP API endpoints + 51 tests, all green. **414 checks
+total** (351 unit + 63 e2e).
+
+### The 20 refusals (refusal library v2)
+
+10 v3.6.0 brand ethics + 5 brand (voice-cloning, public-social,
+medical, legal, negotiation) + 4 "anything bad" (pornographic,
+hate-speech, violence, illegal) + emotional-congruence (LLM-judge,
+not regex, logged not blocking). All BLOCKER severity.
+
+### Hard rules (all enforced + tested)
+
+1. Skill descriptions 20-500 chars
+2. SKILL.md body ≥200 chars
+3. `## Tone` and `## Clarify First` required sections
+4. Single-skill guarantee per turn
+5. Force override via `/use <skill_id>`
+6. Per-skill + per-user + master disable
+7. Defense in depth (dispatcher + runner both check)
+8. Cost caps: $0.50/task, $20/mo user budget (internal spend)
+9. Sensitive-domain disclaimer system (prepended + appended +
+   post-checked, regenerate once, hard block if still missing)
+10. Skills always server-side validated at load time
+11. The butler doesn't snitch (refusals on output, not input)
+
+### Migration
+
+`20260915_0001_skills_foundation` (skills, user_skill_preferences,
+skill_invocations)
+
 ## [4.0.0] - 2026-09-07 — v4.0 — Private Suite (v3.1 → v3.9)
 
 ### Big-picture
