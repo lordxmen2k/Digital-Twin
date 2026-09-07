@@ -33,6 +33,7 @@ RUNNERS=(
     "run_voice_style_mirror_tests"
     "run_pings_tests"
     "run_skill_foundation_tests"
+    "run_v42_tests"
 )
 
 TOTAL_PASS=0

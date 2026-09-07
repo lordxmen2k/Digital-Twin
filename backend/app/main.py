@@ -223,6 +223,9 @@ def create_app() -> FastAPI:
     app.include_router(skills_router)
     from app.api.refusals import router as refusals_router
     app.include_router(refusals_router)
+    # v4.2.0: tasks, flows, goals, proposals APIs
+    from app.api.tasks_v42 import router as tasks_v42_router
+    app.include_router(tasks_v42_router)
 
     @app.get("/health")
     async def health():
