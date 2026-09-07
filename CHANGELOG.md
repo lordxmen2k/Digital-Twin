@@ -4,6 +4,173 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.7.0] - 2026-09-07 — Secure credentials page + 5 integration skills
+
+### Big-picture
+
+v4.7.0 ships the secure credentials vault plus the first 5
+integration skills (Spotify, Strava, Notion, Todoist, Pocket).
+The user can now paste a personal API key for any of these
+services, and the butler can read data on the user's behalf
+through the corresponding skill.
+
+**The vault is the only thing in the app that ever handles
+plaintext tokens.** Tokens are Fernet-encrypted at rest with
+a per-user master key, never returned by any API endpoint,
+never logged, and never sent to the LLM. The skill runner
+fetches the token for an outbound API call, uses it once, and
+discards it. The LLM only ever sees the fetched data.
+
+**The butler talks about "connections" and "keys" — not
+"credentials" or "API keys"** in any user-facing copy. The
+page is at `/settings/connections` and says things like
+"Spotify connection" / "Disconnect" / "Add your Spotify key".
+
+### What landed
+
+**Integration registry (compliance/integrations.py):**
+- Closed set of 5 supported services: Spotify, Strava, Notion,
+  Todoist, Pocket
+- Each entry: service_id, display_name, key_format_hint,
+  scope_description, base_url, max_calls_per_invocation,
+  sensitive_domain
+- `validate_integration_spec()` enforces the closed-set rules
+
+**Credentials vault (app/services/credentials_vault.py):**
+- Fernet-encrypted at rest with a per-user master key
+- Master key stored in `user_preferences.credentials_master_key`,
+  never returned by any function
+- `CredentialsVault.save()` — encrypts + stores; replaces any
+  existing active credential for (user, service)
+- `CredentialsVault.fetch_for_runner()` — decrypts for the
+  skill runner's outbound call layer; never returns the token
+  to the LLM
+- `CredentialsVault.revoke()` — soft-revoke
+- `InMemoryCredentialStore` — the v4.7.0 default storage
+  (the butler runs locally on the user's machine; no remote
+  DB to attack)
+- `CredentialsDecryptionError` raised on MAC failure
+- `CredentialsNotFoundError` raised when no active credential
+- `CredentialsInvalidServiceError` raised on unknown service
+- `CONNECTION_COPY` — the canonical user-facing copy (no
+  "API key" / "credential" / "secret" / "token" in any prose)
+
+**Skill runner (app/services/skill_runner.py):**
+- New optional `credentials_check: Callable[[UUID, str], bool]`
+  param on `run()`. When the skill has `requires_credentials`
+  set and the check returns False, the runner returns a
+  `SkillResult(refused=True, refusal_id="credentials-not-connected",
+  clarify_first_pending=True)` with friendly copy that names
+  the service and points the user to /settings/credentials.
+- The check is opt-in (None = no check) for backward compat
+  with tests that don't wire the vault.
+
+**SKILL.md loader (app/skills/loader_helpers.py):**
+- New optional `requires_credentials: str | None` field on
+  `SkillSpec`
+- Validated against the closed set in compliance/integrations.py
+- Loader rejects unknown service_ids with a clear error
+
+**Sensitive-domain system (compliance/sensitive_domains.py):**
+- Added "third-party-data" to the closed set
+- Integration skills tag themselves `sensitive_domain:
+  third-party-data` so the audit log knows the output is
+  derived from a 3rd-party API the user authorized
+- No disclaimer required (the user already opted in by
+  connecting)
+
+**5 integration SKILL.md files:**
+- `spotify-mood` (Spotify) — 3 music picks based on recently-
+  played; cost cap $0.10
+- `strava-activity` (Strava) — 1-2 sentence summary of last
+  5 activities; cost cap $0.05; NO health framing
+- `notion-recall` (Notion) — top 3 pages by recency + relevance;
+  cost cap $0.10; READ-ONLY
+- `todoist-tasks` (Todoist) — "here's what's on your plate
+  today"; cost cap $0.05; READ-ONLY
+- `pocket-read-later` (Pocket) — top 3 unread items by recency;
+  cost cap $0.05; READ-ONLY
+- All 5: explicit "scope (what the butler CAN do)" + "scope
+  (what the butler CANNOT do)" sections; the runner fetches
+  data, the LLM summarizes
+
+**HTTP API (app/api/credentials.py):**
+- `GET /api/integrations/available` — list supported services
+  (no secrets, no API endpoints leaked)
+- `GET /api/credentials` — list user's active connections
+  (service_id + label + timestamps; NEVER the token)
+- `POST /api/credentials` — store a new connection (encrypts
+  in memory, returns id)
+- `DELETE /api/credentials/{id}` — soft-revoke
+- No `GET /api/credentials/{id}` by design — we never let
+  the user re-view their own key
+
+**Frontend (frontend/app/settings/credentials/page.tsx):**
+- The "Your connections" page at /settings/credentials
+- Lists all 5 supported services, each with "Connected" /
+  "Not connected" badge
+- "Add" button opens a modal with the service's key_format_hint
+  and a password input
+- "Disconnect" button for each active connection
+- Tone: butler-style, no SaaS-speak
+
+**New migration 0007:**
+- `user_credentials` table: per-(user, service) encrypted
+  token with `id`, `user_id`, `service_id`, `label`,
+  `encrypted_value` (BYTEA), `created_at`, `last_used_at`,
+  `revoked_at`, `key_version`
+- `user_preferences.credentials_master_key` (TEXT) — per-user
+  Fernet key
+- `user_preferences.credentials_created_at` and
+  `credentials_last_used_at` (audit columns for the UI)
+- All columns nullable; no data backfill required
+
+**Test count:**
+- 3 new test files (test_credentials_vault 29 tests,
+  test_integrations_registry 27 tests, test_integration_skills
+  11 tests = 67 new tests)
+- 1 new test runner (run_v47_tests.py)
+- Updated test_movie_skill.py (5 → 10 skills)
+- Updated test_refusals_v2.py (4 → 5 sensitive domains)
+- Updated run_all.sh to include run_v47_tests
+- test_skill_runner.py works unchanged because the
+  credentials_check is None by default (no check = no
+  behavior change for legacy tests)
+
+**Test totals:** 709 unit + 63 e2e = **772 checks** (was
+642 + 63 = 705 in v4.6.0; 67 new unit tests, 0 e2e change).
+
+### Migration
+
+```bash
+alembic upgrade head
+```
+
+No data backfill required. The new columns are all nullable.
+
+### What's deferred to v5.0+
+
+- **OAuth dance** — v4.7.0 uses personal tokens (Spotify,
+  Notion, Todoist all have them). OAuth (Spotify, Strava,
+  Pocket) lands in v5.1 when the integration contract is
+  signed.
+- **Postgres-backed credential store** — v4.7.0 uses an
+  in-memory store (the butler runs locally on the user's
+  machine; no remote DB to attack). A Postgres backend is
+  available in v5.0 if/when a multi-user install is needed.
+- **Skill-evaluator integration** — when a SkillProposal
+  surfaces an integration skill, the UI will offer
+  "Add your [Service] key to enable this." That UI is v5.0
+  (the proposal page already exists from v4.2.0; the
+  credentials CTA lands in v5.0 when the proposal page
+  is updated for v4.7.0).
+- **The 15 API-dependent scenarios from the 26-scenario
+  roadmap** — these all light up the moment a user connects
+  a service in v4.7.0. morning-commute-check can read
+  Notion; grocery-restock-predict can read Todoist;
+  meeting-prep-digest can read Notion. Each one becomes
+  a small v5.0+ entry that reads from the relevant skill.
+
 ## [4.6.0] - 2026-09-07 — LearnedSkill prompt-rewriter wired + 3 more companion entries
 
 ### Big-picture
