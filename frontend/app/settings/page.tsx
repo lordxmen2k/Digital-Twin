@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth, api } from "../api-client";
-import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen } from "lucide-react";
+import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen, Paperclip } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -46,8 +46,20 @@ type Journal = {
   in_video: boolean;
 };
 
+type AttachmentStats = {
+  used_bytes: number;
+  cap_bytes: number;
+  percentage: number;
+};
+
 function capitalize(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export default function SettingsOverview() {
@@ -60,6 +72,7 @@ export default function SettingsOverview() {
   const [video, setVideo] = useState<VideoSettings | null>(null);
   const [personaMode, setPersonaMode] = useState<string | null>(null);
   const [journal, setJournal] = useState<Journal | null>(null);
+  const [attachmentStats, setAttachmentStats] = useState<AttachmentStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -100,6 +113,12 @@ export default function SettingsOverview() {
             setJournal(j);
           } catch {
             // journal not available
+          }
+          try {
+            const a = await api<AttachmentStats>("/api/memories/attachment/stats");
+            setAttachmentStats(a);
+          } catch {
+            // attachment stats not available
           }
         }
       } finally {
@@ -177,6 +196,21 @@ export default function SettingsOverview() {
               value={journal?.enabled ? "On" : "Off"}
               hint={journal?.in_video ? "Hooks next video" : "Private to you"}
               href="/settings/journal"
+            />
+            <StatusCard
+              icon={Paperclip}
+              label="Attachments"
+              value={
+                attachmentStats
+                  ? formatBytes(attachmentStats.used_bytes)
+                  : "—"
+              }
+              hint={
+                attachmentStats
+                  ? `${attachmentStats.percentage}% of 100 MB cap`
+                  : "No attachments"
+              }
+              href="/settings/memories"
             />
             <StatusCard
               icon={Mic}

@@ -269,6 +269,24 @@ class Memory(Base):
     # How fast the memory decays. 0.0 = no decay (semantic), 1.0 = lose half its weight in 30 days
     decay_rate: Mapped[float] = mapped_column(Float, default=0.0)
 
+    # v3.4.0: Multi-modal attachment. Optional image attached to the
+    # memory. Hard rules:
+    # - The IMAGE is never sent to the LLM as raw bytes. Only the
+    #   text `content` (and `attachment_description`) reach the
+    #   orchestrator.
+    # - The image is shown to the user only when the memory is
+    #   recalled by the UI (via the GET endpoint serving bytes).
+    # - Total per-user storage is capped at 100MB (see
+    #   `MEMORY_ATTACHMENT_USER_CAP_BYTES` in the API layer).
+    # - Attachments are excluded from JSON exports by default.
+    attachment_path: Mapped[str | None] = mapped_column(String(500))
+    attachment_mime: Mapped[str | None] = mapped_column(String(50))
+    # Human-readable description of the image. This IS what the
+    # LLM gets. Set when the attachment is created (via the VLM).
+    attachment_description: Mapped[str | None] = mapped_column(Text)
+    # The raw bytes — never used by the LLM orchestrator
+    attachment_size_bytes: Mapped[int | None] = mapped_column(Integer)
+
 
 class VoiceProfile(Base):
     """A saved voice configuration the user can switch between."""
