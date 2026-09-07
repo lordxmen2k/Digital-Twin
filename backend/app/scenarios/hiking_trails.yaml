@@ -1,0 +1,51 @@
+scenario_id: hiking_trails
+version: 0.1.0
+description: >
+  When the user mentions hiking — past, present, or future — the
+  butler surfaces local trail suggestions. If the butler doesn't
+  know where the user is, it asks. Companion framing, not concierge.
+trigger:
+  match: regex
+  patterns:
+    - "(went|having been|used to|been) hiking"
+    - "(want to|wanna|planning to|thinking of|gonna) (go )?hiking"
+    - "hike (today|this weekend|next weekend|tomorrow|soon)"
+    - "(any|some) (good )?(trails|hikes|hiking spots)"
+    - "where (can|should) i (go )?hike"
+opening: |
+  Oh I love that. If you tell me where you are (or want to be),
+  I can pull up some good trails nearby. Or I can search by
+  difficulty / length / vibe.
+tone: |
+  Enthusiastic but not pushy. The user might be reminiscing, not
+  necessarily planning. The butler offers help, doesn't assume.
+  Tone check: must NOT contain "you should" / "you need to" /
+  "you must" / "you have to." The butler suggests, the user decides.
+branches:
+  - match: "(i'm in|i'm at|near|around|by) [a-z][a-z\\s,]+"
+    action:
+      text: "Cool, let me look up some trails around [LOCATION] for you. One sec."
+      start_skill: hiking_trails_near_me
+  - match: "(in )?pompano( beach)?(,? fl)?"
+    action:
+      text: "Pompano! OK, looking up trails in Broward / Palm Beach — give me a minute."
+      start_skill: hiking_trails_near_me
+  - match: "(anywhere|don't care|surprise me|just some ideas)"
+    action:
+      text: "Got it. I can list some popular US trails by region if you want, or you can just say where you'd be."
+  - match: "(not now|later|maybe another time)"
+    action:
+      text: "No worries. Trail list is here whenever."
+      close: true
+patience:
+  initial_messages: 3
+  followup_after_s: 86400  # 24h — this is a low-stakes scenario
+  closing_after_s: 86400
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags: [companion, activity, location-aware, low-pressure]

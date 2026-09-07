@@ -1,0 +1,48 @@
+scenario_id: beach_photo
+version: 0.1.0
+description: >
+  When the user mentions being at the beach, the butler asks how
+  it's looking and gently prompts for a photo so the conversation
+  can keep going. Companion framing, not task framing.
+trigger:
+  match: regex
+  patterns:
+    - "(at|on|near|by|going to|heading to) the beach"
+    - "(we're|im|at) (at )?(the )?beach"
+    - "beach day"
+    - "ocean (today|tomorrow|right now)"
+    - "i'm (at )?(the )?shore"
+opening: |
+  Beach day! How's it looking out there — clear skies, big waves, or
+  a quiet morning? I'd love to see a pic if you feel like sharing.
+tone: |
+  Light, genuinely curious. Not "send me a photo so I can
+  analyze it." The butler just wants to share the moment. Tone
+  check: no "you should" / "don't forget" / "remember to."
+branches:
+  - match: "(sure|here|ok|sending|just a sec|hold on)"
+    action:
+      text: "Awesome, sending it over. While we wait — anything good happening out there?"
+  - match: "(later|not now|no photo)"
+    action:
+      text: "No problem. I'll be here when you're back. Have fun!"
+      close: true
+  - match: "(waves|surf|water is|tide|hot|cold|cloudy|sunny)"
+    action:
+      text: "Ooh, that sounds like [ACK]. You swimming or just hanging on the sand?"
+  - match: "(nothing|chill|relaxing|just sitting)"
+    action:
+      text: "That's the move. You earned it."
+      close: true
+patience:
+  initial_messages: 3
+  followup_after_s: 86400
+  closing_after_s: 86400
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags: [companion, location, photo-prompt, low-pressure]

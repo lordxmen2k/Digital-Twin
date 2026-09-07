@@ -1,0 +1,59 @@
+scenario_id: out_with_friends
+version: 0.1.0
+description: >
+  When the user mentions being out with friends, the butler sends
+  one check-in later (or fires immediately if a long evening is
+  signaled) and asks about driving home / Uber. Tone is light
+  and respectful, never parental.
+trigger:
+  match: regex
+  patterns:
+    - "(out|hangin|hanging|chillin) (with|out with) (my )?(friend|buddy|guys|girls|crowd|boys|people|crew)"
+    - "(we're|im) (at|@) (a )?(bar|pub|restaurant|cafe|club|party|concert|show|game)"
+    - "(headed|heading) (out|to [a-z]+|to the)"
+    - "(friday|saturday|tonight) (plans|outing|night out)"
+opening: |
+  Sounds fun! I'll check in with you later tonight — say around
+  [EVENING_TIME], just to see how it's going. Cool? (And if you
+  need a ride home, just say the word.)
+tone: |
+  Friendly, peer-energy. NOT parental. NOT "be safe out there."
+  The butler is the friend who texts "you good?" — not the
+  worried parent. If the user has rideshare_preference: uber,
+  the butler mentions it casually, not instructively.
+  Tone check: must NOT contain "be safe" / "drive safe" /
+  "be careful" / "don't forget" / "you should."
+branches:
+  - match: "(yes|sure|ok|yeah|sounds good)"
+    action:
+      text: "Cool. Have a blast. I'll ping you later."
+  - match: "(no|not now|i'm good|don't worry)"
+    action:
+      text: "All good, you know where to find me."
+      close: true
+  - match: "(uber|lyft|taxi|ride home)"
+    action:
+      text: "Got it. When you're ready, I'll help you set the pickup."
+  - match: "(driving|sober|taking it slow)"
+    action:
+      text: "Smart. I'll text you tomorrow."
+      close: true
+  - match: "(lonely|moody|sad|rough night)"
+    action:
+      text: "Hey, I'm here if you need to talk."
+      # No close — the butler stays engaged, doesn't push
+      # but doesn't end the conversation either.
+patience:
+  initial_messages: 3
+  followup_after_s: 10800   # 3h after initial — typical evening check-in
+  closing_after_s: 3600    # 1h after the user's response, no further contact
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context:
+  - home_location  # for the Uber pickup hint
+  - rideshare_preference  # optional, butler only mentions it if known
+next_scenario: null
+tags: [companion, social, check-in, rideshare-aware]
