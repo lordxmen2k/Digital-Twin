@@ -218,6 +218,47 @@ def group_facts_by_namespace(
 
 
 # ---------------------------------------------------------------------------
+# Factory: get the right FactStore for this install
+# ---------------------------------------------------------------------------
+
+def get_facts_store(
+    user_id: str | None = None,
+    force_inmemory: bool = False,
+) -> "FactStore":
+    """Return the FactStore for this install.
+
+    - If DATABASE_URL is set AND force_inmemory is False,
+      returns a PostgresFactStore (multi-user install)
+    - Otherwise, returns an InMemoryFactStore keyed by user_id
+    """
+    if not force_inmemory and _database_url_is_set():
+        from app.services.user_stated_facts_postgres import (
+            PostgresFactStore,
+        )
+        return PostgresFactStore(_make_session_factory())
+    return InMemoryFactStore()
+
+
+def _database_url_is_set() -> bool:
+    """Pure: is DATABASE_URL set in the environment?"""
+    import os
+    return bool(os.environ.get("DATABASE_URL"))
+
+
+def _make_session_factory() -> "Any":
+    """Build a SQLAlchemy session factory for the Postgres store."""
+    import os
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    db_url = os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        raise ValueError("DATABASE_URL is set but empty")
+    engine = create_engine(db_url, future=True)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    return Session
+
+
+# ---------------------------------------------------------------------------
 # Storage protocol + in-memory implementation
 # ---------------------------------------------------------------------------
 
