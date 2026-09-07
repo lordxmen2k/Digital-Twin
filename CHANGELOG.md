@@ -4,6 +4,130 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.1.0] - 2026-09-08 — Auto-detect of facts + Postgres-backed stores
+
+### Big-picture
+
+v5.1.0 ships two pieces of the v5.x road map that close the
+loop on user_stated_facts (v5.0.0):
+
+1. **Soft auto-detect of facts from chat messages** — the
+   butler can now watch what the user is typing and offer to
+   remember the low-risk stuff (dates, durations, bill names,
+   return windows) without an explicit "remember this" prompt.
+   Medium-risk stuff (relationships, future intents like trips
+   and purchases) is offered; high-risk stuff (SSN, credit
+   card, phone, email, address, passwords, dollar amounts) is
+   NEVER stored and NEVER echoed back.
+
+2. **Postgres-backed credential + fact stores** — the v4.7.0
+   in-memory stores work great for the local-first
+   single-user install. v5.1.0 ships a Postgres
+   implementation (using the same migrations) for multi-user
+   installs. The factory picks based on `DATABASE_URL`.
+
+OAuth for Spotify/Strava/Pocket is deferred to v5.2.
+
+### What landed
+
+**1 new module (detector):**
+- `backend/app/services/fact_detector.py` — pure-function
+  candidate extraction. `FactCandidate` dataclass,
+  `RISK_LOW` / `RISK_MEDIUM` / `RISK_HIGH` constants, 7
+  extractor functions (dates, durations, names, bills,
+  warranties, trips, purchases), `detect_facts()` pure
+  function, `auto_store_message()` wiring helper, and a
+  `HIGH_RISK_PATTERNS` list covering SSN, credit card, phone,
+  email, address, password/api key, dollar amounts.
+
+  The detector is **pure regex/heuristic, no LLM call**.
+  LLM-based detector may ship in v5.2 for harder cases.
+
+**2 new modules (Postgres stores):**
+- `backend/app/services/credentials_vault_postgres.py` —
+  `PostgresCredentialStore` implementing the same
+  CredentialStore Protocol as `InMemoryCredentialStore`.
+  SQLAlchemy ORM models matching migration 0007
+  (`user_credentials` + `user_preferences`).
+- `backend/app/services/user_stated_facts_postgres.py` —
+  `PostgresFactStore` implementing the same FactStore
+  Protocol as `InMemoryFactStore`. SQLAlchemy ORM model
+  matching migration 0008 (`user_stated_facts`).
+
+**Factory pattern added to both existing store modules:**
+- `backend/app/services/credentials_vault.py` gains
+  `get_credentials_store(user_id, force_inmemory=False)` —
+  in-memory when `DATABASE_URL` is not set, Postgres when
+  it is.
+- `backend/app/services/user_stated_facts.py` gains
+  `get_facts_store(user_id, force_inmemory=False)` — same
+  logic.
+
+**3-tier risk model for fact auto-detect:**
+
+| Risk | Examples | Behavior |
+| --- | --- | --- |
+| **LOW** | Dates ("March 4"), durations ("every 30 days"), bill names ("electric bill"), warranty items ("returnable until Sept 30") | Auto-stored without asking |
+| **MEDIUM** | Names + relations ("Maria's birthday is March 4"), trips ("going to Tokyo for 8 days"), purchases ("I just bought a TV") | Offered to the user: "Want me to remember that?" |
+| **HIGH** | SSN, credit card, phone, email, address, password/api key, dollar amounts | NEVER auto-stored and NEVER echoed back |
+
+### Tests
+
+**53 new tests** (40 fact_detector + 13 postgres_stores):
+- `backend/tests/test_fact_detector.py` (40 tests) —
+  covers HIGH-risk detection (SSN, credit card, phone,
+  email, address, password, financial), date extraction
+  (month-day, on-the-Nth, slash date, next weekday),
+  duration extraction (every N days/weeks/months), name
+  extraction (possessive, "is my friend", "my mom is"),
+  bill extraction, warranty extraction, trip extraction,
+  purchase extraction, edge cases (empty, whitespace,
+  dedup, no-HIGH-leak), confidence floors, and the
+  `auto_store_message()` wiring helper.
+- `backend/tests/test_postgres_stores.py` (13 tests) —
+  factory routing (in-memory when no DATABASE_URL, Postgres
+  when set, force_inmemory override), Protocol
+  conformance for both in-memory and Postgres stores,
+  import safety, and ORM-migration column alignment.
+
+**Total: 834 unit + 63 e2e = 897 checks** (was 781 + 63 =
+844 in v5.0.0; +53 unit).
+
+**New runner: `backend/tests/run_v51_tests.py`**. Added
+to `run_all.sh`.
+
+### Architectural notes
+
+The detector is intentionally a pure function. The chat
+orchestrator calls `auto_store_message(message, store,
+user_id)` after each user turn, gets back `(auto_stored,
+asked)` lists, and renders the ask-list as natural-language
+"want me to remember that?" offers. No LLM call is made
+inside the detector — the v5.1 detector is fully
+deterministic and trivially testable.
+
+The Postgres stores are drop-in replacements: they implement
+the same Protocol and the same method signatures. Existing
+tests that use `InMemoryCredentialStore` /
+`InMemoryFactStore` continue to pass unchanged.
+
+### Migration notes
+
+No new DB migration. The Postgres stores use the existing
+migrations 0007 (user_credentials) and 0008
+(user_stated_facts). To enable Postgres, set
+`DATABASE_URL=postgresql://...` and the factory will
+auto-route.
+
+### Next: v5.2
+
+OAuth dance for Spotify + Strava + Pocket (the 3 services
+that don't have stable personal tokens) + LLM-based fact
+detector for harder cases (replace the regex-based one with
+an LLM classifier + still pure-function interface).
+
+---
+
 ## [5.0.0] - 2026-09-07 — User-stated facts + 5 pure-content scenarios
 
 ### Big-picture

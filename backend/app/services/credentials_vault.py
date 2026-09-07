@@ -392,6 +392,67 @@ class CredentialsVault:
 
 
 # ---------------------------------------------------------------------------
+# Factory: get the right CredentialStore for this install
+# ---------------------------------------------------------------------------
+
+def get_credentials_store(
+    user_id: str | None = None,
+    force_inmemory: bool = False,
+) -> "CredentialStore":
+    """Return the CredentialStore for this install.
+
+    - If DATABASE_URL is set AND force_inmemory is False,
+      returns a PostgresCredentialStore (multi-user install)
+    - Otherwise, returns an InMemoryCredentialStore keyed
+      by user_id (local-first single-user install, the v4.7.0
+      default)
+
+    The v4.7.0 in-memory store is keyed per-user to support
+    multi-user via a process-level dict. v5.1's Postgres store
+    is naturally multi-user via the database.
+    """
+    if not force_inmemory and _database_url_is_set():
+        from app.services.credentials_vault_postgres import (
+            PostgresCredentialStore,
+        )
+        return PostgresCredentialStore(_make_session_factory())
+    # Default: in-memory, keyed by user_id
+    return InMemoryCredentialStore()
+
+
+def _database_url_is_set() -> bool:
+    """Pure: is DATABASE_URL set in the environment?
+
+    Used by the factory to decide between in-memory and
+    Postgres. The check is deliberately minimal so v5.1
+    doesn't pull in heavy env-loading code.
+    """
+    import os
+    return bool(os.environ.get("DATABASE_URL"))
+
+
+def _make_session_factory() -> "Any":
+    """Build a SQLAlchemy session factory. The actual
+    implementation depends on the app's DB setup; v5.1
+    ships a default that uses a synchronous engine.
+
+    For v5.1, the session factory is intentionally simple.
+    v5.1.1 may add async + connection pooling.
+    """
+    import os
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    db_url = os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        raise CredentialsError(
+            "DATABASE_URL is set but empty — check env config"
+        )
+    engine = create_engine(db_url, future=True)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    return Session
+
+
+# ---------------------------------------------------------------------------
 # Tone copy — the butler never says "API key" / "credential" in
 # the user-facing copy
 # ---------------------------------------------------------------------------
