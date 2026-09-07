@@ -1,0 +1,65 @@
+scenario_id: comparison_shopping_flow
+version: 0.1.0
+description: >
+  When the user names 2-3 products they're deciding between, the
+  butler builds a lightweight side-by-side comparison based on
+  what the user has shared (price, use case, trade-offs) and the
+  butler's own general knowledge. NOT a product-research tool —
+  the butler does not crawl the web, just summarizes what the
+  user already said + the obvious trade-offs. The user makes the
+  final call; the butler offers a frame, not a verdict.
+trigger:
+  match: regex
+  patterns:
+    - "((can't|cannot|struggling|trying to) (decide|choose|pick) (between|which))"
+    - "(comparing|compare) (the |my |a |an )?(\w+ ?\w*?) (and|vs|or|versus)"
+    - "((should i|which (one|should i)) (get|buy|pick|go with))"
+    - "((between|of) (the |my )?(two|three|2|3) (options|choices|alternatives|models))"
+    - "(pros and cons|trade-?offs|which is better)"
+opening: |
+  Happy to help you think it through. Tell me what's in each
+  one for you — what you liked, what worried you — and I'll
+  put together a quick side-by-side. Or if you've already
+  narrowed it down, just say what you're stuck on and we'll
+  figure it out.
+tone: |
+  Curious, useful, NOT a "here are 5 considerations" listicle.
+  The butler is helping the user think, not making the decision
+  for them. NEVER "based on my analysis" / "here's what I
+  recommend" / "the best choice is." The butler offers
+  trade-offs and a frame; the user decides. Tone check: must
+  NOT contain "I recommend" / "the best" / "based on my
+  analysis" / "you should" / "definitely go with" / "without
+  a doubt."
+branches:
+  - match: "(here's what i|so |one is|the first|i like the)"
+    action:
+      text: "Got it. Keep going — what about the other one(s)?"
+  - match: "(stuck on|what worries me|not sure about) (\\w+)"
+    action:
+      text: "That's a real call. Here's the frame: if [PRO/CON_FRAME_A] matters more, lean [OPTION_A]. If [PRO/CON_FRAME_B] matters more, lean [OPTION_B]. What feels heavier to you?"
+  - match: "(i think|i'll go with|going with|decided on|let's do)"
+    action:
+      text: "Nice. If anything feels off in the first week, you can always swap. I won't bring it up again unless you ask."
+      close: true
+  - match: "(no|nope|cancel|nevermind|forget it)"
+    action:
+      text: "All good. No comparison needed."
+      close: true
+patience:
+  initial_messages: 2
+  followup_after_s: 0
+  closing_after_s: 0
+  decay:
+    on_opt_out: 1
+    floor: 0
+    reset_on_user_engagement: true
+important_thing: false
+required_context: []
+next_scenario: null
+tags:
+  - companion
+  - decision-support
+  - comparison
+  - opt-out-friendly
+  - no-verdict
