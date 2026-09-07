@@ -137,6 +137,19 @@ class Twin(Base):
     video_daily_time: Mapped[str] = mapped_column(String(5), default="08:00")
     video_daily_timezone: Mapped[str] = mapped_column(String(50), default="UTC")
 
+    # v3.2.0: Per-conversation persona mode (opt-in, default 'default').
+    # 4 modes: 'default' | 'focused' | 'playful' | 'sincere'. These
+    # are system-prompt modifiers, not new personalities. The twin's
+    # identity, voice, and memories are unchanged — only the
+    # surface tone shifts. See SPEC_V3_PRIVATE_SUITE.md section 2.
+    # There is intentionally NO 'romantic', 'professional', or
+    # 'roleplay' mode — these are out of scope per ETHICS.md
+    # (refusal 2.4: romantic framing; refusal 2.3: manufactured
+    # vulnerability).
+    persona_mode: Mapped[str] = mapped_column(String(20), default="default")
+    # When the user last changed the mode. Audit trail.
+    persona_mode_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     # Relationships
     user: Mapped["User"] = relationship(back_populates="twin")
 

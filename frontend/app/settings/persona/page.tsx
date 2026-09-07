@@ -119,6 +119,21 @@ export default function PersonaPage() {
         </p>
       </header>
 
+      <div className="bg-white/5 border border-white/10 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-medium">Persona mode</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Change how the twin sounds — focused, playful, sincere, or the default tone.
+          </p>
+        </div>
+        <a
+          href="/settings/persona/mode"
+          className="btn-ghost text-sm flex items-center gap-2"
+        >
+          Choose mode
+        </a>
+      </div>
+
       {error && (
         <div className="p-3 rounded-md bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
           {error}

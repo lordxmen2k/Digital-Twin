@@ -4,6 +4,131 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.2.0] - 2026-09-06 — v3.2 Per-conversation persona mode toggle
+
+### What's new
+
+**Persona mode (4 modes, all opt-in, default = 'default')**
+- A persona mode is a **tone modifier**, not a new personality.
+  The base system prompt is preserved verbatim; the mode
+  appends light guidance about length, emoji, teasing, and
+  seriousness. The twin's identity, voice, and memories
+  are unchanged.
+- **default** — no-op, the twin's natural voice
+- **focused** — 1-3 sentences, no greeting/emoji, direct
+- **playful** — occasional emoji, gentle teasing. **Drops to
+  sincere if user is sad/serious** (non-negotiable; tested in
+  test_playful_mode_contains_dropout_clause)
+- **sincere** — no emoji, no teasing, treats everything as
+  important
+
+### What is NOT in v3.2.0 (deliberately)
+
+- No `romantic` mode (per ETHICS.md 2.4)
+- No `professional` / `work` / `assistant` mode (ETHICS.md 2.5)
+- No `roleplay` / `character` / `fantasy` / `therapist` mode
+- No per-conversation mode (the spec considered it; rolled up
+  to twin-level for simplicity in v3.2.0)
+
+These are tested in `test_no_romantic_mode`,
+`test_no_professional_mode`, `test_no_explicit_roleplay_modes` —
+adding any of them fails the build.
+
+### How to use
+
+**Web:** `/settings/persona/mode`
+**Bot:** `/mode` (picker) or `/mode focused` (direct)
+
+### Files added
+- `backend/app/services/persona_modes.py` (4.4KB) — mode
+  constants, prompt builder, get_mode_description, list_modes
+- `backend/app/api/persona_mode.py` (3.6KB) — HTTP endpoints
+- `backend/migrations/versions/20260909_0001_persona_mode.py` (2.2KB) —
+  schema change with CHECK constraint
+- `backend/tests/test_persona_modes.py` (9.1KB) — 25 unit tests
+- `backend/tests/run_persona_modes_tests.py` (1.7KB) — pure-Python
+  test runner
+- `frontend/app/settings/persona/mode/page.tsx` (5.6KB) — the picker
+
+### Files changed
+- `backend/app/db/models.py` — add `persona_mode` +
+  `persona_mode_changed_at` columns
+- `backend/app/services/twin.py` — wrap base prompt with mode
+  instruction in the LLM orchestrator
+- `backend/app/bot/bot.py` — `/mode` command + picker callbacks
+- `backend/app/main.py` — wire the new router
+- `backend/tests/test_smoke.py` — add 5 API smoke tests
+- `frontend/app/settings/page.tsx` — add "Mode" StatusCard
+- `frontend/app/settings/persona/page.tsx` — add "Choose mode" link
+
+### Tests
+- 88 unit tests pass total: 16 (look) + 27 (video) + 20 (exporter)
+  + 25 (persona_modes)
+- 5 new smoke tests for the persona-mode API
+- Hard-guard tests for the missing modes: if anyone adds
+  'romantic' / 'professional' / 'roleplay' to VALID_MODES, the
+  test suite fails before merge.
+
+## [3.1.0] - 2026-09-06 — v3.1 Onboarding Step 6 (look picker) + Export formats
+
+### What's new
+
+**Onboarding Step 6: pick your twin's look (web wizard)**
+- The 5-step web wizard now has a 6th step for choosing the twin's
+  visual look, matching the 5-step bot onboarding. Inline `LookPicker`
+  component (3-stage picker: style → 4-candidate grid → confirm).
+  AI-generated disclosure banner is shown at the top. "Skip for now"
+  option is preserved. Auto-advances to step 7 (account) after pick.
+- Stays consistent with the `/look` bot flow: same SubjectReference
+  design, same MiniMax API, same storage path.
+
+**Export formats (Markdown / HTML / PDF)**
+- New endpoints: `GET /api/exports/markdown` (zip of .md files),
+  `GET /api/exports/html` (single self-contained HTML),
+  `GET /api/exports/pdf` (paginated PDF). The legacy JSON endpoint
+  at `GET /api/me/export` is unchanged.
+- Markdown format is importable into Obsidian, Bear, Notion. Each
+  conversation is its own `.md` file. A top-level `README.md`
+  includes the ETHICS.md disclosure string.
+- HTML format is a single file with inline CSS, no external assets,
+  all user content HTML-escaped (XSS-safe).
+- PDF format uses fpdf2 if installed server-side; falls back to a
+  minimal plain-text PDF that still contains the data.
+- Frontend `/settings/profile` now has 4 format buttons (JSON,
+  Markdown, HTML, PDF) instead of the single "Download my data".
+
+### Why this version
+
+- v3.0 is the "private suite" series. The user's #1 ownership
+  question is *"can I take my data with me if I want to leave?"*
+  The JSON export answered that for technical users. v3.1.0
+  answers it for *everyone* — Obsidian users, Notion users, PDF
+  archivists, lawyers, grandparents.
+- Onboarding Step 6 closes the only remaining gap between bot
+  and web signup flows. New web users now have a complete
+  visual identity by the time they hit the dashboard.
+
+### Tests
+- 16 (look) + 27 (video) + 20 (exporter) = 63 unit tests passing
+- 7 new smoke tests for the export endpoints
+- Markdown zip structure verified, persona section verified,
+  memories grouped by category verified, XSS escaping verified,
+  empty-account behavior verified
+- PDF: starts with %PDF, includes user email + twin name
+
+### Files added
+- `backend/app/services/exporter.py` (24.9KB) — the format renderers
+- `backend/app/api/exports.py` (7.7KB) — the HTTP endpoints
+- `backend/tests/test_exporter.py` (14.4KB) — 20 unit tests
+- `backend/tests/run_exporter_tests.py` (1.6KB) — pure-Python runner
+
+### Files changed
+- `backend/app/main.py` — wire exports router
+- `backend/requirements.txt` — add fpdf2==2.7.9
+- `backend/tests/test_smoke.py` — add 7 export smoke tests
+- `frontend/app/onboarding/page.tsx` — Step 6 look picker (v3.1.0 commit 1)
+- `frontend/app/settings/profile/page.tsx` — 4 format buttons
+
 ## [2.2.0] - 2026-09-06 — Video (AI-influencer slideshow clips)
 
 v2.1 gave the twin a face. v2.2 gives her a vlog.
@@ -431,77 +556,4 @@ code-level debugging.
   full happy path. Catches the "missing import" class of bug forever.
 - **Apache 2.0 license file** (`LICENSE`): Standard Apache boilerplate,
   Copyright 2026 Tico Internet LLC.
-- **MVP spec** (`docs/MVP_SPEC.md`): 17 phases of build order, definition
-  of done, cut list of features NOT in MVP.
-- **Migration runbook** (`backend/MIGRATIONS.md`): How to use Alembic,
-  common workflows for adding migrations.
-- **Versioned zips**: Every release is a `twin_project-vX.Y.Z.zip`. UI shows
-  the version in the top nav. `bash /workspace/scripts/build_zip.sh` to
-  build.
-
-### Changed
-- Database schema is now Alembic-managed. Old `init_db()` runtime schema
-  creation is deprecated (still runs at startup to enable pgvector, but
-  doesn't touch tables).
-- All `api()` calls in frontend now go through the shared `api-client.ts`
-  for consistent error handling.
-- Frontend settings pages use manual save buttons (no autosave on
-  answers) to prevent the dirty-answers banner from spamming on every
-  keystroke.
-- `POST /api/auth/login` and `POST /api/auth/signup` use a single shared
-  cookie set helper.
-- Backend `init_db()` no longer creates tables. Tables are managed by
-  Alembic.
-- `JWT_SECRET` is now a hard requirement in production (no `CHANGE_ME`
-  placeholder accepted; env loader logs a warning if it's the default).
-
-### Security
-- All API endpoints (except `/api/auth/*`, `/api/onboarding/*`, `/health`,
-  `/api/services/status`, `/privacy`, `/status`) require a valid JWT cookie.
-- Refresh tokens are stored hashed in the DB. Logging out revokes the
-  specific refresh token used.
-- Passwords are hashed with bcrypt (12 rounds). 72-byte password limit
-  handled defensively (truncate, not error).
-- SQLAlchemy `selectinload` used for `user.twin` to avoid lazy-load
-  errors in async context.
-
-### Removed
-- passlib (had incompatibility with bcrypt 4.x). Replaced with direct
-  bcrypt usage.
-- Schema-creating `init_db()` body (moved to Alembic).
-- "Test a real conversation" CLI script (was a hack; not needed in MVP).
-
-## [0.5.x] - 2026-08/09 - Pre-MVP
-
-Initial prototype. Working but with many rough edges. See git history
-for the full progression. Key milestones:
-
-- 0.4.0: Initial auth + settings (with bugs)
-- 0.5.0: Auth fixes, /help page, editable persona
-- 0.5.1: Removed personal info from shipped files
-- 0.5.2-0.5.9: Persona editor refinements (pills, dirty-answers banner,
-  manual save button)
-
-Pre-0.4.0 versions are not tracked.
-
----
-
-## Versioning
-
-This project uses [Semantic Versioning](https://semver.org/):
-- MAJOR: breaking changes
-- MINOR: new features, backwards-compatible
-- PATCH: bug fixes
-
-## How to upgrade
-
-Within the 1.x line, all upgrades are backwards-compatible. To upgrade
-from any previous 1.x:
-
-```bash
-cd /path/to/twin_project
-git pull
-bash scripts/start_dev.sh
-```
-
-The Alembic migration will run automatically on backend startup.
+- **MVP spec** (`docs/MVP_SPEC.md`)

@@ -37,6 +37,14 @@ type VideoSettings = {
   daily_time: string;
 };
 
+type PersonaMode = {
+  mode: string;
+};
+
+function capitalize(s: string) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export default function SettingsOverview() {
   const { user, loading: authLoading, logout } = useAuth();
   const router = useRouter();
@@ -45,6 +53,7 @@ export default function SettingsOverview() {
   const [voice, setVoice] = useState<Voice | null>(null);
   const [look, setLook] = useState<Look | null>(null);
   const [video, setVideo] = useState<VideoSettings | null>(null);
+  const [personaMode, setPersonaMode] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -73,6 +82,12 @@ export default function SettingsOverview() {
             setPersona(pe);
           } catch {
             // persona not available
+          }
+          try {
+            const pm = await api<PersonaMode>("/api/persona-mode");
+            setPersonaMode(pm.mode);
+          } catch {
+            // mode not available
           }
         }
       } finally {
@@ -136,6 +151,13 @@ export default function SettingsOverview() {
               value={persona?.name || "—"}
               hint={persona ? `${persona.total_messages} messages · ${persona.memory_count} memories` : "Not generated yet"}
               href="/settings/persona"
+            />
+            <StatusCard
+              icon={MessageCircle}
+              label="Mode"
+              value={personaMode ? capitalize(personaMode) : "Default"}
+              hint="Focused · playful · sincere"
+              href="/settings/persona/mode"
             />
             <StatusCard
               icon={Mic}

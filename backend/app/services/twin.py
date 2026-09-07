@@ -180,7 +180,12 @@ class TwinService:
         conversation = await self.get_or_create_conversation(db, user)
 
         # Build context
-        system_prompt = twin.persona_prompt or "You are a friendly AI companion."
+        base_prompt = twin.persona_prompt or "You are a friendly AI companion."
+        # v3.2.0: append the persona-mode modifier (if any). The base
+        # prompt is preserved verbatim; the mode adds tone guidance
+        # on top. See services/persona_modes.py for the rules.
+        from app.services.persona_modes import build_system_prompt
+        system_prompt = build_system_prompt(base_prompt, twin.persona_mode)
 
         # ── v1.1: If user sent an image, analyze it first ──
         image_description: str | None = None

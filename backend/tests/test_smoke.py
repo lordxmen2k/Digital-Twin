@@ -801,3 +801,75 @@ async def test_export_endpoints_require_auth(client):
     ]:
         r = await client.get(path)
         assert r.status_code in (401, 403), f"{path} should require auth"
+
+
+# ---------------------------------------------------------------------------
+# v3.2.0 — Persona mode smoke tests
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_persona_mode_get_default(client, fresh_user_email):
+    """A fresh user should have persona mode = 'default'."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.get("/api/persona-mode")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["mode"] == "default"
+    assert len(data["available_modes"]) == 4
+    assert [m["mode"] for m in data["available_modes"]] == [
+        "default", "focused", "playful", "sincere",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_persona_mode_set_then_get(client, fresh_user_email):
+    """Setting a mode should persist and be returned by GET."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/persona-mode", json={"mode": "focused"})
+    assert r.status_code == 200
+    assert r.json()["mode"] == "focused"
+    # GET should return the new mode
+    r2 = await client.get("/api/persona-mode")
+    assert r2.json()["mode"] == "focused"
+    # The audit timestamp should be populated
+    assert r2.json()["changed_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_persona_mode_unknown_falls_back_to_default(client, fresh_user_email):
+    """An unknown mode value should be coerced to 'default' (not 400).
+    This is the friendly-typo path documented in the API."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    r = await client.post("/api/persona-mode", json={"mode": "romantic"})
+    assert r.status_code == 200
+    assert r.json()["mode"] == "default"
+
+
+@pytest.mark.asyncio
+async def test_persona_mode_round_trip_all_4(client, fresh_user_email):
+    """Setting each of the 4 modes in sequence should work."""
+    await client.post("/api/auth/signup", json={
+        "email": fresh_user_email,
+        "password": "testpassword123",
+    })
+    for mode in ("focused", "playful", "sincere", "default"):
+        r = await client.post("/api/persona-mode", json={"mode": mode})
+        assert r.status_code == 200, f"Setting mode={mode} should succeed"
+        assert r.json()["mode"] == mode
+
+
+@pytest.mark.asyncio
+async def test_persona_mode_requires_auth(client):
+    """The persona-mode endpoints should require authentication."""
+    r = await client.get("/api/persona-mode")
+    assert r.status_code in (401, 403)
+    r = await client.post("/api/persona-mode", json={"mode": "focused"})
+    assert r.status_code in (401, 403)

@@ -188,6 +188,9 @@ def create_app() -> FastAPI:
     # v3.1.0: human-readable export formats
     from app.api.exports import router as exports_router
     app.include_router(exports_router)
+    # v3.2.0: persona mode toggle
+    from app.api.persona_mode import router as persona_mode_router
+    app.include_router(persona_mode_router)
 
     @app.get("/health")
     async def health():
