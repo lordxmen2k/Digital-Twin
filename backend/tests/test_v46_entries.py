@@ -29,7 +29,7 @@ SCENARIOS_DIR = Path(__file__).resolve().parent.parent / "app" / "scenarios"
 
 
 class NewEntriesLoaderTests(unittest.TestCase):
-    def test_load_all_14_scenarios(self):
+    def test_load_all_19_scenarios(self):
         # v4.3.0: 3
         # v4.4.0: +3 (proposal_planner, weekend_checkin, hobby_recall)
         # v4.5.0: +5 (sleep_schedule_drift, deep_work_guard,
@@ -37,9 +37,12 @@ class NewEntriesLoaderTests(unittest.TestCase):
         #             watchlist_curator)
         # v4.6.0: +3 (post_event_followup, comparison_shopping_flow,
         #             maintenance_schedule)
+        # v5.0.0: +5 (trip_packing_list, bill_due_reminder,
+        #              warranty_return_window, birthday_gift_lead_time,
+        #              purchase_cooldown_scenario)
         count = load_all(SCENARIOS_DIR)
-        self.assertEqual(count, 14)
-        self.assertEqual(registry_size(), 14)
+        self.assertEqual(count, 19)
+        self.assertEqual(registry_size(), 19)
 
     def test_new_entries_present(self):
         load_all(SCENARIOS_DIR)
