@@ -4,6 +4,125 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.0.0] - 2026-09-07 — v4.0 — Private Suite (v3.1 → v3.9)
+
+### Big-picture
+
+The v3.0 "private suite" series (v3.1.0 through v3.9.0) lands on
+`main` as a single v4.0.0 release. **9 sub-releases, ~50 commits,
+352 tests passing** (299 unit + 53 e2e checklist items).
+
+The headline: every feature makes the twin MORE private, MORE
+personal, MORE the user's own. NO public or social surface.
+
+### The 9 sub-releases
+
+| Version | What | Tests |
+|---------|------|-------|
+| v3.1.0 | Onboarding Step 6 (look picker) + Export formats (Markdown/HTML/PDF) | 63 |
+| v3.2.0 | Per-conversation persona mode (4 modes) | 88 |
+| v3.3.0 | Voice-memo journal (private, opt-in, 5-level mood) | 111 |
+| v3.4.0 | Multi-modal memory (image attachments, 100MB cap) | 156 |
+| v3.5.0 | MCP server + A2A manifest (localhost-only, 6 tools, 5 hard constraints) | 186 |
+| v3.6.0 | Open-source ETHICS.md refusal library (10 refusals + compliance-audit CLI) | 220 |
+| v3.7.0 | Voice style mirroring (5 mirrors, 4 NOT mirrors, opt-in) | 259 |
+| v3.8.0 | Proactive pings (7 hard constraints, 5 good reasons, 6 forbidden) | 299 |
+| v3.9.0 | Polish pass (e2e smoke, docs index, install updates, README) | 299+53 |
+
+### Hard guarantees (every one is tested)
+
+- **v3.1.0** — Every export includes the ETHICS.md disclosure
+- **v3.2.0** — 4 modes only. No romantic/professional/roleplay
+  modes. Closed set, hard-tested.
+- **v3.3.0** — Journal text is NEVER in LLM context. Sensitive
+  content (grief, mental health) is summarized ABOUT, never
+  re-narrated. Dark-pattern guard: enabling video hook does
+  NOT silently enable the journal.
+- **v3.4.0** — Raw image bytes NEVER reach the LLM. 100MB cap
+  hard-coded, no env var. 5 allowed MIME types only (no SVG).
+- **v3.5.0** — MCP server is localhost-only. No service tokens.
+  No cross-user routing. Exactly 6 tools in the allowlist. 5
+  destructive tools are forbidden (delete_account,
+  read_refresh_tokens, change_password, update_email,
+  export_tokens).
+- **v3.6.0** — 10 ETHICS.md refusals as a Python library.
+  Apache 2.0. The compliance-audit CLI ships.
+- **v3.7.0** — 5 mirrors + 4 NOT mirrors. Closed sets. Voice
+  is never in the mirror instruction. Profanity never
+  amplified.
+- **v3.8.0** — 1 ping per calendar week. Hard opt-in. No
+  streak counter. Text-only. "Good reason" gate with 5
+  allowed reasons and 6 forbidden reasons. Feedback
+  adaptation capped at ±10%/month.
+
+### How to upgrade from v1.x
+
+This is a **major version bump**. The schema has changed
+significantly. The migrations handle the data path, but:
+
+1. **Backup your data first** — `bash scripts/backup.sh` (if
+   you have one) or `pg_dump` the database manually
+2. Pull the v4.0.0 tag
+3. `bash scripts/setup_dev.sh` — installs new deps (fpdf2
+   for PDF export)
+4. The Alembic migrations run automatically on backend
+   startup
+5. Hard-reload the web UI (`Ctrl+Shift+R`) — many new
+   settings pages
+
+### New dependencies
+
+- `fpdf2` — for the v3.1.0 PDF export. Falls back to a plain-
+  text PDF if not installed (rare; pip-installable).
+
+### New env vars (all optional)
+
+- `TWIN_ATTACHMENT_DIR` — where v3.4.0 memory images live
+  (default: `backend/data/memory_attachments/`)
+- `MCP_HOST` — v3.5.0 MCP server bind address (default
+  `127.0.0.1`. **Do NOT change to a non-loopback address** —
+  the server will refuse to start)
+- `MCP_PORT` — v3.5.0 MCP server port (default 8765)
+
+### New settings pages
+
+- `/settings/persona/mode` — change the tone
+- `/settings/journal` — private voice-memo journal
+- `/settings/style-mirror` — let the twin mirror 5 aspects
+  of your style
+- `/settings/mcp` — enable/disable the 6 MCP tools
+- `/settings/pings` — proactive weekly check-ins
+- (v2.x) `/settings/look` — pick a face for the twin's
+  images
+- (v2.x) `/settings/video` — daily story on/off
+
+### New bot commands
+
+- `/look` — pick or change the twin's visual look
+- `/video <scene>` — make a short video
+- `/videos` — see your recent videos
+- `/video_settings` — daily story on/off
+- `/mode` — change the tone
+- `/journal` — private voice-memo journal
+- `/journal_browse` — list recent journal entries
+- `/journal_settings` — enable/disable the journal
+
+### Documentation
+
+- [docs/SPEC_V3_PRIVATE_SUITE.md](docs/SPEC_V3_PRIVATE_SUITE.md) —
+  the master spec for the v3.x series
+- [docs/DESIGN_V3_5_MCP.md](docs/DESIGN_V3_5_MCP.md) — the
+  MCP server's 5 hard constraints
+- [docs/DESIGN_V3_8_PROACTIVE_PINGS.md](docs/DESIGN_V3_8_PROACTIVE_PINGS.md) —
+  the proactive pings' 7 hard constraints
+- [docs/README.md](docs/README.md) — index of every doc
+- [backend/compliance/README.md](backend/compliance/README.md) —
+  the open-source refusal library
+
+### License
+
+Apache 2.0 — Copyright 2026 Tico Internet LLC.
+
 ## [3.9.0] - 2026-09-07 — v3.9 Polish pass
 
 ### What's new

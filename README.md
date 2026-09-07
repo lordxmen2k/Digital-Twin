@@ -1,6 +1,6 @@
 # Digital Twin
 
-**Status:** v3.8.0 private suite shipped (2026-09-07) — 8 sub-releases across v3.1 → v3.8
+**Status:** v4.0.0 — Private Suite (2026-09-07) — 9 sub-releases (v3.1.0 → v3.9.0) merged to main
 **License:** Apache 2.0
 **Copyright:** 2026 Tico Internet LLC
 
@@ -10,9 +10,9 @@ personality through a one-time questionnaire and gets MORE like
 them the more they talk. All AI runs locally on a single RTX 4070
 Super (12GB VRAM); only TTS hits the MiniMax API.
 
-The v3.x series is the "private suite" — every feature makes the
-twin MORE private, MORE personal, MORE the user's own. NO public
-or social surface. See [docs/SPEC_V3_PRIVATE_SUITE.md](docs/SPEC_V3_PRIVATE_SUITE.md)
+The v3.x "private suite" series — every feature makes the twin
+MORE private, MORE personal, MORE the user's own. NO public or
+social surface. See [docs/SPEC_V3_PRIVATE_SUITE.md](docs/SPEC_V3_PRIVATE_SUITE.md)
 for the full design rationale.
 
 ---
