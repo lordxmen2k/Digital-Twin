@@ -582,3 +582,121 @@ class PingsSchedule(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
+
+
+# ============================================================================
+# v4.1.0 — Skills Foundation
+# ============================================================================
+
+class Skill(Base):
+    """A registered skill, loaded from disk at startup (v4.1.0).
+
+    A skill is a directory under `backend/app/skills/<id>/` containing
+    a SKILL.md (YAML frontmatter + Markdown body). At startup, the
+    skill_loader reads every SKILL.md, validates it, and inserts a
+    row here. The dispatcher reads this table to know what skills
+    are available.
+
+    Skills are GLOBAL (not per-user). Per-user enable/disable is on
+    UserSkillPreference.
+
+    Schema is purely additive. No existing table is modified.
+    """
+
+    __tablename__ = "skills"
+
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    # e.g. "fridge-recipe", "stock-research", "event-outfit"
+    version: Mapped[str] = mapped_column(String(20))
+    # e.g. "0.1.0"
+    name: Mapped[str] = mapped_column(String(200))
+    # Human display name, e.g. "Fridge Recipe"
+    description: Mapped[str] = mapped_column(Text)
+    # The short description used by the dispatcher for semantic matching.
+    # 20-500 chars, validated at load time.
+    category: Mapped[str] = mapped_column(String(50))
+    # e.g. "cooking", "finance", "lifestyle"
+    sensitive_domain: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Closed set: None | "money" | "legal" | "medical" | "investment"
+    requires_user_context: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # e.g. ["body_schema", "persona"] - what user data the skill needs
+    cost_estimate: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # {"min_usd": 0.01, "typical_usd": 0.04, "max_usd": 0.15}
+    skill_md_path: Mapped[str] = mapped_column(String(500))
+    # Absolute path to the SKILL.md on disk
+    skill_body: Mapped[str] = mapped_column(Text)
+    # The full Markdown body (after YAML frontmatter). Cached here so
+    # the runner doesn't re-read the file on every invocation.
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Master toggle. Per-user toggle is on UserSkillPreference.
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class UserSkillPreference(Base):
+    """Per-user enable/disable for a skill (v4.1.0).
+
+    Default behavior: a new user has all skills ENABLED unless they
+    opt out via /settings/skills. The refusal library (e.g. sensitive
+    domains) applies regardless of this preference.
+
+    Empty in v4.1.0 by default. Rows are created on first toggle.
+    """
+
+    __tablename__ = "user_skill_preferences"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    skill_id: Mapped[str] = mapped_column(
+        String(100), ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    user: Mapped["User"] = relationship()
+
+
+class SkillInvocation(Base):
+    """Audit log of every skill invocation (v4.1.0).
+
+    Powers /settings/skills history and the refusal audit log at
+    /settings/refusals. One row per skill run, regardless of outcome.
+
+    Cost and duration are captured for the per-user budget display.
+    The `result_json` column holds the structured SkillResult so the
+    user can revisit what the skill produced.
+    """
+
+    __tablename__ = "skill_invocations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_uuid
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    skill_id: Mapped[str] = mapped_column(
+        String(100), ForeignKey("skills.id", ondelete="CASCADE"), index=True
+    )
+    skill_version: Mapped[str] = mapped_column(String(20))
+    turn_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL"),
+        nullable=True
+    )
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    refused: Mapped[bool] = mapped_column(Boolean, default=False)
+    refusal_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # "pass" | "fail" | "skipped" | None
+    emotional_congruence: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    result_json: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
+
+    user: Mapped["User"] = relationship()

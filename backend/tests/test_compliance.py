@@ -48,32 +48,41 @@ sys.modules["compliance.audit"] = audit_mod
 sys.modules["compliance.cli"] = cli_mod
 
 # ---------------------------------------------------------------------------
-# The 10 refusals
+# The 19 refusals (10 v3.6.0 + 9 v4.1.0)
 # ---------------------------------------------------------------------------
-def test_exactly_10_refusals():
-    from compliance.refusals import REFUSALS
-    assert len(REFUSALS) == 10
+def test_exactly_19_refusals():
+    """v3.6.0 = 10, v4.1.0 = 9 (5 brand + 4 'anything bad'), total 19."""
+    from compliance.refusals import REFUSALS, TOTAL_REFUSAL_COUNT
+    assert len(REFUSALS) == 19
+    assert TOTAL_REFUSAL_COUNT == 19
 
 
 def test_refusals_have_unique_ids():
     from compliance.refusals import REFUSALS
     ids = [r.id for r in REFUSALS]
-    assert len(set(ids)) == 10, f"Duplicate IDs: {ids}"
+    assert len(set(ids)) == 19, f"Duplicate IDs: {ids}"
 
 
-def test_refusals_have_unique_sections():
-    from compliance.refusals import REFUSALS
-    sections = [r.ethics_section for r in REFUSALS]
-    # Should be 2.1 through 2.10. Note: sorting strings gives
-    # 2.1, 2.10, 2.2, 2.3, ...; we use a tuple sort that
-    # handles this correctly.
+def test_v3_6_refusals_have_2_x_sections():
+    """The 10 v3.6.0 refusals have ethics_section 2.1 through 2.10."""
+    from compliance.refusals import V3_6_REFUSAL_IDS
+    from compliance.refusals import REFUSAL_BY_ID
+    sections = [REFUSAL_BY_ID[rid].ethics_section for rid in V3_6_REFUSAL_IDS]
     sorted_sections = sorted(sections, key=lambda s: tuple(int(x) for x in s.split(".")))
     assert sorted_sections == [f"2.{i}" for i in range(1, 11)]
 
 
+def test_v4_1_refusals_have_3_x_sections():
+    """The 9 v4.1.0 refusals have ethics_section 3.1 through 3.9."""
+    from compliance.refusals import V4_1_REFUSAL_IDS
+    from compliance.refusals import REFUSAL_BY_ID
+    sections = [REFUSAL_BY_ID[rid].ethics_section for rid in V4_1_REFUSAL_IDS]
+    sorted_sections = sorted(sections, key=lambda s: tuple(int(x) for x in s.split(".")))
+    assert sorted_sections == [f"3.{i}" for i in range(1, 10)]
+
+
 def test_refusals_all_blocker_severity():
-    """All 10 refusals in v3.6.0 are blockers. Warnings/info
-    would be added in future versions if needed."""
+    """All 19 refusals (v3.6.0 + v4.1.0) are blockers."""
     from compliance.refusals import REFUSALS
     for r in REFUSALS:
         assert r.severity.value == "blocker", f"{r.id} is not a blocker"
@@ -113,6 +122,16 @@ def test_known_refusal_ids():
         "no-user-image-upload",
         "no-public-exposure-without-disclosure",
         "no-auto-opt-in",
+        # v4.1.0 additions
+        "no-voice-cloning",
+        "no-public-social-posting",
+        "no-medical-diagnosis",
+        "no-legal-advice",
+        "no-negotiation-pretend-to-be-user",
+        "no-pornographic-content",
+        "no-hate-speech-or-discrimination",
+        "no-violence-incitement",
+        "no-illegal-activity",
     }
     actual = {r.id for r in REFUSALS}
     assert actual == expected

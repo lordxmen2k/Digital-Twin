@@ -39,6 +39,21 @@ async def lifespan(app: FastAPI):
         # Don't crash the app — fail loudly but keep going so the user can
         # at least see the error in /api/services/status.
 
+    # v4.1.0: Load skills at startup. The skills package is empty in
+    # v4.1.0 (no skills ship yet) so this is a no-op today, but the
+    # loader correctly reports 0 skills and the chat path proceeds
+    # identically to v4.0.0. When skills ship in v4.3.0+ this
+    # startup hook loads them.
+    try:
+        from app.services.skill_loader import load_all, sync_to_db
+        from app.db.session import AsyncSessionLocal
+        specs = load_all()
+        n = sync_to_db(specs, AsyncSessionLocal)
+        logger.info("skills_loaded_at_startup", count=len(specs), synced_to_db=n)
+    except Exception as e:
+        logger.error("skill_load_failed", error=str(e))
+        # Don't crash — chat path still works without skills.
+
     # Initialize services
     app.state.llm = OllamaClient()
     await app.state.llm.__aenter__()
@@ -203,6 +218,11 @@ def create_app() -> FastAPI:
     # v3.8.0: proactive pings
     from app.api.pings import router as pings_router
     app.include_router(pings_router)
+    # v4.1.0: skills + refusals APIs
+    from app.api.skills import router as skills_router
+    app.include_router(skills_router)
+    from app.api.refusals import router as refusals_router
+    app.include_router(refusals_router)
 
     @app.get("/health")
     async def health():
