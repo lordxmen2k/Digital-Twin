@@ -166,6 +166,17 @@ class Twin(Base):
     # the disabled list is stored here.
     mcp_disabled_tools: Mapped[list[str]] = mapped_column(JSONB, default=list)
 
+    # v3.7.0: Voice style mirroring (opt-in, default off per ETHICS.md 2.10).
+    # The twin can mirror 5 aspects of the user's style (catches,
+    # sentence length, punctuation, emoji usage, formality) but NOT
+    # 4 others (pronunciation, voice, distinctive humor, profanity
+    # amplification). The profile is updated weekly from the last
+    # 50 turns.
+    style_mirror_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The last computed style profile (JSONB blob). NULL = no profile
+    # computed yet. Updated weekly by the scheduler.
+    last_style_profile: Mapped[dict | None] = mapped_column(JSONB)
+
     # Relationships
     user: Mapped["User"] = relationship(back_populates="twin")
 

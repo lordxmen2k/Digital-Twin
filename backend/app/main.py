@@ -197,6 +197,9 @@ def create_app() -> FastAPI:
     # v3.5.0: MCP server (localhost-only)
     from app.api.mcp import router as mcp_router
     app.include_router(mcp_router)
+    # v3.7.0: voice style mirroring
+    from app.api.style_mirror import router as style_mirror_router
+    app.include_router(style_mirror_router)
 
     @app.get("/health")
     async def health():

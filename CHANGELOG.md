@@ -4,6 +4,69 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.7.0] - 2026-09-07 — v3.7 Voice style mirroring (5 mirrors, 4 NOT mirrors)
+
+### What's new
+
+The twin can OPTIONALLY mirror 5 specific aspects of the
+user's style. It explicitly does NOT mirror 4 others.
+
+### The 5 mirrored features
+
+1. **catches** — filler words like "ya know", "gonna", "kinda"
+2. **sentence_length** — average sentence length
+3. **punctuation** — period vs. no-period, exclamation frequency
+4. **emoji_usage** — how many emoji per turn
+5. **formality** — formal vs. casual vocabulary
+
+### The 4 NOT-mirrored features (the guard)
+
+1. **pronunciation** — voice cloning is parked
+2. **voice** — the TTS voice stays whatever the user picked
+3. **distinctive_humor** — the twin has its own style
+4. **profanity_amplification** — the mirror is asymmetric; the
+   twin never uses more profanity than the user
+
+### Hard guarantees (all tested)
+
+- The 5 mirrored features are a closed set. Adding a 6th
+  requires updating the spec + the tests.
+- The 4 NOT-mirrored features are a closed set. Removing one
+  is a major version bump.
+- The profile is updated weekly from the **last 50 turns**
+  (not the full history) to prevent drift.
+- The mirror is **conservative** — it's a light adjustment,
+  not a wholesale rewrite. The base persona prompt always wins.
+- Profanity is **never** in the catches list (tested by
+  `test_hard_guard_profanity_never_amplified`).
+- The voice is **never** mentioned in the instruction output
+  (tested by `test_hard_guard_no_voice_in_mirror_instruction`).
+
+### How to use
+
+`/settings/style-mirror` — toggle, view profile, refresh manually.
+
+### Files added
+- `backend/app/services/voice_style_mirror.py` (9.5KB) — the
+  profile computation + instruction builder
+- `backend/app/api/style_mirror.py` (4.4KB) — the HTTP API
+- `backend/migrations/versions/20260913_0001_style_mirror.py`
+- `backend/tests/test_voice_style_mirror.py` (12.8KB) — 39 tests
+- `backend/tests/run_voice_style_mirror_tests.py` (1.2KB)
+- `frontend/app/settings/style-mirror/page.tsx` (7.2KB)
+
+### Files changed
+- `backend/app/db/models.py` — add `style_mirror_enabled` +
+  `last_style_profile` columns
+- `backend/app/main.py` — wire the router
+- `frontend/app/settings/page.tsx` — add "Style mirror" StatusCard
+
+### Tests
+- 259 unit tests pass total: 16 + 27 + 20 + 25 + 23 + 45 + 30 + 34 + 39
+- 39 new tests covering the 5/4 mirror/anti-mirror contract
+- Hard-guard tests prevent future PRs from adding a 6th mirrored
+  feature or removing one of the 4 forbidden mirrors
+
 ## [3.6.0] - 2026-09-07 — v3.6 Open-source ETHICS.md refusal library
 
 ### What's new
