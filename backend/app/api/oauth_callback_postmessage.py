@@ -1,5 +1,5 @@
 """HTTP endpoint for the OAuth callback to notify the
-register tab via postMessage (v5.7.0).
+register tab via postMessage (v5.7.0, v5.8.0 update).
 
 The v5.6.0 OAuthRegisterFlow polls /refresh-status
 every 3s. The user opens the provider's authorize URL
@@ -16,9 +16,12 @@ store. The register tab can either:
 2. (preferred) Use a postMessage listener on the
    callback window's opener reference
 
+v5.8.0 makes the event store pluggable: in-memory
+for local-first installs, Postgres for multi-instance.
+The factory in app.services.callback_event_store_postgres
+chooses based on DATABASE_URL.
+
 This module adds:
-- An in-memory store of recent callback completions
-  (per user_id + service_id, expires after 60s)
 - A GET /api/oauth/{service}/callback-completed endpoint
   that the register tab can poll every 500ms
 
@@ -27,20 +30,17 @@ Hard rules (enforced + tested):
    callback doesn't trigger a Strava callback signal)
 2. Events expire after 60 seconds (don't leak stale
    signals)
-3. The store is process-local (multi-user installs
-   need a Postgres-backed version, v5.7.1+)
+3. The store is process-local (in-memory) or
+   multi-instance-safe (Postgres with SELECT FOR UPDATE)
 4. The endpoint is idempotent — polling it again
    returns the same result for the same event
 """
 from __future__ import annotations
 
 import logging
-import time
-import uuid
-from dataclasses import dataclass
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
 
 logger = logging.getLogger(__name__)
@@ -49,94 +49,18 @@ router = APIRouter(prefix="/api/oauth", tags=["oauth"])
 
 
 # ---------------------------------------------------------------------------
-# Event store
+# Event store (v5.8.0: factory-based)
 # ---------------------------------------------------------------------------
 
-EVENT_TTL_SECONDS: int = 60
-
-
-@dataclass(frozen=True)
-class CallbackEvent:
-    user_id: str
-    service_id: str
-    completed_at: float  # epoch seconds
-    event_id: str  # unique per event
-    success: bool
-    error: str | None
-
-
-class InMemoryCallbackEventStore:
-    """Process-local store of recent OAuth callback events.
-    Used by the register tab to know when the callback
-    tab has finished the dance.
-
-    Events expire after EVENT_TTL_SECONDS to avoid
-    stale signals.
-    """
-
-    def __init__(self) -> None:
-        self._events: dict[tuple[str, str], CallbackEvent] = {}
-
-    def record(
-        self,
-        user_id: str,
-        service_id: str,
-        *,
-        success: bool = True,
-        error: str | None = None,
-    ) -> CallbackEvent:
-        # If there's an existing event, replace it
-        # (latest event wins)
-        event = CallbackEvent(
-            user_id=user_id,
-            service_id=service_id,
-            completed_at=time.time(),
-            event_id=uuid.uuid4().hex,
-            success=success,
-            error=error,
-        )
-        self._events[(user_id, service_id)] = event
-        return event
-
-    def get(self, user_id: str, service_id: str) -> CallbackEvent | None:
-        event = self._events.get((user_id, service_id))
-        if event is None:
-            return None
-        if (time.time() - event.completed_at) > EVENT_TTL_SECONDS:
-            # Expired: drop + return None
-            del self._events[(user_id, service_id)]
-            return None
-        return event
-
-    def clear(self, user_id: str, service_id: str) -> bool:
-        return self._events.pop((user_id, service_id), None) is not None
-
-    def cleanup_expired(self) -> int:
-        now = time.time()
-        expired = [
-            k for k, e in self._events.items()
-            if (now - e.completed_at) > EVENT_TTL_SECONDS
-        ]
-        for k in expired:
-            del self._events[k]
-        return len(expired)
-
-
-_default_store: InMemoryCallbackEventStore | None = None
-
-
-def get_callback_event_store() -> InMemoryCallbackEventStore:
-    """Return the singleton event store."""
-    global _default_store
-    if _default_store is None:
-        _default_store = InMemoryCallbackEventStore()
-    return _default_store
-
-
-def reset_callback_event_store() -> None:
-    """Test helper: clear the singleton."""
-    global _default_store
-    _default_store = None
+# Re-export for backward compatibility with v5.7.0 tests
+from app.services.callback_event_store_postgres import (
+    CallbackEvent,
+    InMemoryCallbackEventStore,
+    PostgresCallbackEventStore,
+    get_callback_event_store,
+    reset_callback_event_store,
+    EVENT_TTL_SECONDS,
+)
 
 
 # ---------------------------------------------------------------------------
