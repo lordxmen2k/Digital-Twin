@@ -28,6 +28,7 @@ import { useEffect, useState } from "react";
 import { api, apiDelete, ApiError } from "../../api-client";
 import { BackupWidget } from "../../../components/settings/BackupWidget";
 import { CacheWidget } from "../../../components/settings/CacheWidget";
+import { CredentialAgeWidget } from "../../../components/settings/CredentialAgeWidget";
 import { OAuthClientsWidget } from "../../../components/settings/OAuthClientsWidget";
 import { RefreshLogWidget } from "../../../components/settings/RefreshLogWidget";
 import { RetentionWidget } from "../../../components/settings/RetentionWidget";
@@ -278,6 +279,7 @@ export default function CredentialsPage() {
         </p>
         <BackupWidget />
         <OAuthClientsWidget />
+        <CredentialAgeWidget />
         <RefreshLogWidget />
         <SchedulerAndVaultWidget />
         <CacheWidget />
