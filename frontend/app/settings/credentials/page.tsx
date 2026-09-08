@@ -29,7 +29,9 @@ import { api, apiDelete, ApiError } from "../../api-client";
 import { BackupWidget } from "../../../components/settings/BackupWidget";
 import { CacheWidget } from "../../../components/settings/CacheWidget";
 import { OAuthClientsWidget } from "../../../components/settings/OAuthClientsWidget";
+import { RefreshLogWidget } from "../../../components/settings/RefreshLogWidget";
 import { RetentionWidget } from "../../../components/settings/RetentionWidget";
+import { SchedulerAndVaultWidget } from "../../../components/settings/SchedulerAndVaultWidget";
 import {
   Loader2,
   Key,
@@ -276,6 +278,8 @@ export default function CredentialsPage() {
         </p>
         <BackupWidget />
         <OAuthClientsWidget />
+        <RefreshLogWidget />
+        <SchedulerAndVaultWidget />
         <CacheWidget />
         <RetentionWidget />
       </div>
