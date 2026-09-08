@@ -178,9 +178,43 @@ def get_oauth_state_store(
     force_inmemory: bool = False,
 ) -> OAuthStateStore:
     """Return the OAuth state store for this install.
-    v5.2.0 ships only the in-memory store. v5.2.1+ may add
-    a Postgres-backed store for multi-user installs."""
+
+    - If DATABASE_URL is set AND force_inmemory is False,
+      returns a PostgresOAuthStateStore (multi-user install,
+      survives restarts)
+    - Otherwise, returns an InMemoryOAuthStateStore (v5.2.0
+      default, process-local)
+    """
+    if not force_inmemory and _database_url_is_set():
+        from app.services.oauth_state_postgres import (
+            PostgresOAuthStateStore,
+        )
+        return PostgresOAuthStateStore(_make_session_factory())
     return InMemoryOAuthStateStore()
+
+
+def _database_url_is_set() -> bool:
+    """Pure: is DATABASE_URL set in the environment?
+
+    Mirrors the v5.1.0 helpers in credentials_vault and
+    user_stated_facts. Kept here too so oauth_flow is
+    self-contained.
+    """
+    import os
+    return bool(os.environ.get("DATABASE_URL"))
+
+
+def _make_session_factory() -> "Any":
+    """Build a SQLAlchemy session factory for the Postgres store."""
+    import os
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    db_url = os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        raise ValueError("DATABASE_URL is set but empty")
+    engine = create_engine(db_url, future=True)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    return Session
 
 
 # ---------------------------------------------------------------------------
