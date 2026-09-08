@@ -328,12 +328,58 @@ def _get_encryption_key() -> str:
     BUTLER_BACKUP_KEY is not set, fall back to the
     credentials vault's master key (since the user has
     already configured that).
+
+    Also calls load_dotenv() so the CLI works without
+    going through the Settings class. The Settings class
+    in app.core.config already loads .env for its own
+    fields and re-exports the key to os.environ on
+    startup; this is the belt-and-suspenders for the CLI.
     """
+    _ensure_dotenv_loaded()
     return os.environ.get(
         "BUTLER_BACKUP_KEY",
         # Fallback: derive from the user's vault master key
         os.environ.get("BUTLER_MASTER_KEY", ""),
     )
+
+
+_dotenv_loaded = False
+
+
+def _ensure_dotenv_loaded() -> None:
+    """Lazy-load .env from CWD or the backend/ dir. Idempotent.
+
+    The .env.example lives at backend/.env.example; the
+    user copies to backend/.env. We try CWD first, then
+    walk up to find a .env file. We also try the path
+    relative to the current file (so the CLI works
+    regardless of where it's invoked from)."""
+    global _dotenv_loaded
+    if _dotenv_loaded:
+        return
+    try:
+        from dotenv import load_dotenv
+        # Try CWD first
+        loaded = load_dotenv()  # .env in CWD
+        if not loaded:
+            # Try the backend/ dir (the standard location)
+            here = Path(__file__).resolve().parent
+            backend_dir = here.parent.parent  # app/services/backup.py → backend/
+            env_path = backend_dir / ".env"
+            if env_path.exists():
+                load_dotenv(env_path)
+        _dotenv_loaded = True
+    except ImportError:
+        # python-dotenv not installed; the user must set
+        # the env var in the shell or via systemd
+        _dotenv_loaded = True  # don't keep retrying
+
+
+def reset_dotenv_cache() -> None:
+    """Test helper: force a re-read of .env on the next
+    _get_encryption_key() call."""
+    global _dotenv_loaded
+    _dotenv_loaded = False
 
 
 def backup(
