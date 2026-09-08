@@ -4,6 +4,192 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.4.0] - 2026-09-08 — Shared cache + first-party OAuth + settings widgets
+
+### Big-picture
+
+v5.4.0 ships three pieces that close the multi-instance
+gap and the OAuth-friction gap:
+
+1. **Shared cache (Redis-backed)** — the v5.3.0 caches
+   (fact store, integration cache) were process-local.
+   v5.4.0 introduces a `SharedCache` Protocol with
+   `InMemorySharedCache` and `RedisSharedCache`
+   implementations. Set `BUTLER_REDIS_URL` (or
+   `REDIS_URL`) and the cache is shared across instances.
+   No code changes — the existing caches swap their
+   internal storage transparently.
+
+2. **First-party OAuth client registration** — the
+   v5.2.0 OAuth flow required the user to manually
+   create an OAuth app at each provider. v5.4.0 uses
+   RFC 7591 Dynamic Client Registration for Spotify
+   (auto-registers in the user's name) and provides
+   step-by-step manual instructions for Strava, Pocket,
+   Notion, and Todoist. The butler writes the resulting
+   (client_id, client_secret) to `.env` automatically.
+
+3. **Settings page widgets + per-user retention** —
+   `GET /api/settings/{backup,cache,oauth-clients,
+   retention}/widget` returns everything the settings
+   page needs to render. Per-user retention override
+   lets heavy users keep more backups.
+
+### What landed
+
+**4 new modules:**
+- `backend/app/services/shared_cache.py` — `SharedCache`
+  Protocol, `InMemorySharedCache` (process-local with
+  LRU + TTL), `RedisSharedCache` (atomic SET with EX,
+  graceful degradation when Redis is unreachable),
+  `get_shared_cache()` factory. ~340 lines.
+- `backend/app/services/oauth_dynamic_registration.py`
+  — RFC 7591 dance for Spotify, manual record for the
+  rest, `write_client_to_env()` that updates both
+  `os.environ` and `backend/.env`. ~360 lines.
+- `backend/app/services/backup_user_policy.py` — per-
+  user retention policy store with validation (min
+  1/1/1, max 30/12/12) and `effective_retention(user_id)`
+  helper. ~200 lines.
+- `backend/app/api/settings_widgets.py` + `oauth_register.py`
+  — 4 GET widgets + 2 POST endpoints (retention set,
+  retention clear) + 3 register endpoints (instructions,
+  dynamic trigger, manual record). ~450 lines.
+
+**Updated modules:**
+- `backend/app/services/cached_fact_store.py` — now
+  uses `SharedCache` instead of process-local
+  `OrderedDict`. Same `CachedFactStore` class, same
+  `get_cached_fact_store()` factory. Existing call
+  sites unchanged.
+- `backend/app/services/integration_cache.py` — same
+  swap. `IntegrationCache` no longer takes
+  `max_entries` (the SharedCache manages its own
+  eviction).
+- `backend/app/services/backup.py` — `prune_old_backups()`
+  gains a `user_id` parameter. When set, the per-user
+  retention override is used (if configured); otherwise
+  the global default applies.
+
+### SharedCache hard rules
+
+1. Same Protocol for both implementations
+2. Per-key TTL with lazy expiry (checked on read, not
+   on a timer)
+3. Redis uses atomic SET with EX (no stale writes)
+4. Connection failures fall back to in-memory with a
+   WARNING log (graceful degradation)
+5. Values are pickled bytes; the cache is opaque to
+   the data format
+6. The cache never stores PII in plaintext — values
+   are opaque to the cache (the caller decides what
+   to put in)
+
+### OAuth client registration hard rules
+
+1. RFC 7591 (Dynamic Client Registration) is the
+   auto-registration path
+2. For services that don't support it, the butler
+   shows step-by-step instructions
+3. Registered client_ids are stored in `.env` (same
+   place as the v4.7.0 personal tokens)
+4. The client_secret is NEVER returned to the LLM,
+   the frontend, or the logs
+5. Registration is one-time per install; the butler
+   reuses the (client_id, client_secret) across
+   restarts
+
+### Tests
+
+**83 new tests** (31 shared_cache + 23 oauth_registration
++ 29 v54_settings):
+- `backend/tests/test_shared_cache.py` (31 tests) —
+  InMemorySharedCache (set/get, miss, TTL, overwrite,
+  delete, LRU, clear all, clear by prefix, stats, hit
+  rate, complex value), factory routing (in-memory when
+  no REDIS_URL, Redis when set, force_inmemory,
+  singleton, reset), Redis smoke tests (unreachable
+  server falls back), CachedFactStore uses SharedCache
+  (cache invalidation on save, clear by user, stats
+  include backend), IntegrationCache uses SharedCache
+  (per-user invalidate, per-service invalidate, TTL
+  clamp, freshness check, stats include backend)
+- `backend/tests/test_oauth_registration.py` (23 tests) —
+  get_registration_method (5 services + unknown raises),
+  get_manual_instructions (Strava, Pocket, unknown
+  raises), record_manual_registration (basic, no
+  secret, unknown raises), write_client_to_env (writes
+  to environ, Pocket only writes consumer key, writes
+  to env file, env write failure falls back to stdout),
+  OAuthRegistrationError/Unsupported/Failed, register
+  dynamic (success, 400 failure, non-dynamic raises,
+  missing client_id), RegisteredClient (not expired,
+  expired)
+- `backend/tests/test_v54_settings.py` (29 tests) —
+  retention validation (defaults, min, max, good,
+  fills defaults, below min, above max, non-int),
+  InMemoryRetentionPolicyStore (get_or_default empty,
+  set/get, clear, clear nonexistent, list all,
+  singleton, effective_retention), per-user retention
+  affects prune (default vs override), settings widget
+  (backup, cache, oauth-clients, retention), set
+  retention, set retention invalid, clear retention,
+  format bytes, format age, RegisteredClient expiry
+
+**Total: 1072 unit + 63 e2e = 1135 checks** (was 989 +
+63 = 1052 in v5.3.1; +83 unit).
+
+**New runner: `backend/tests/run_v54_tests.py`**. Added
+to `run_all.sh`.
+
+**Updated v5.3 tests** for the SharedCache migration
+(test_lru_eviction, test_cache_ttl_expiry, test_cache_stats,
+test_invalidate_by_user, test_invalidate_by_service,
+test_stats, test_lru_eviction) — these now use the
+`SharedCache` API and verify the cross-instance-friendly
+behavior.
+
+### Architectural notes
+
+The SharedCache Protocol uses `pickle` for serialization
+because the cached values are typed Python objects
+(UserFact, CachedIntegrationResponse) that aren't
+naturally JSON-serializable. The cache is opaque to
+the data format — the caller is responsible for
+ensuring the values are picklable (which they are by
+construction).
+
+The RedisSharedCache uses a per-install namespace
+(`"butler"` by default) so multiple butler installs
+can share the same Redis without colliding. Override
+with `BUTLER_REDIS_NAMESPACE` in v5.4.1 if needed.
+
+The first-party OAuth registration for Spotify is
+the only RFC 7591 service in the closed set. Strava
+and Pocket don't support dynamic registration; the
+butler shows the user the step-by-step instructions
+and writes the result to `.env` when they're done.
+
+### Migration notes
+
+No new DB migration. v5.4.0 is wire-compatible with
+v5.3.1 — existing credentials, facts, and OAuth
+state all work without changes. Setting
+`BUTLER_REDIS_URL` enables shared caching; without
+it, the in-memory behavior is the same as v5.3.0.
+
+### Next: v5.5
+
+Postgres-backed retention policy store (multi-user
+installs). First-party OAuth client registration
+for Notion + Todoist (currently personal-token only).
+Settings page UI (React components) for the new
+widgets. Backup encryption-at-rest upgrade (use
+the user's existing credentials vault master key
+instead of a separate BUTLER_BACKUP_KEY).
+
+---
+
 ## [5.3.1] - 2026-09-08 — Backup key from .env
 
 ### Big-picture
