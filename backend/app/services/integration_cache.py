@@ -1,4 +1,4 @@
-"""Integration skill cache with freshness (v5.3.0).
+"""Integration skill cache with freshness (v5.3.0 → v5.4.0).
 
 The v4.7.0 integration skills (Spotify, Strava, Notion,
 Todoist, Pocket) fetch fresh data on every invocation. If
@@ -14,17 +14,20 @@ v5.3.0 ships a per-service freshness cache. The cache:
   hour)
 - Returns the cached response if the freshness window
   hasn't expired
-- Marks the response as "from cache" so the butler can
-  tell the user (e.g. "based on what you were listening
-  to ~12 min ago")
+
+v5.4.0 swaps the process-local cache for a SharedCache
+(Redis-backed when BUTLER_REDIS_URL is set, in-memory
+otherwise). The freshness check stays in this module
+(it's a per-entry attribute), but the storage layer is
+shared.
 
 Hard rules (enforced + tested):
 1. Each service has its own freshness window
-2. The cache is per-user (not shared)
+2. The cache is per-user (not shared across users, but
+   shared across instances of the same user)
 3. The cache is per-query-hash (different questions =
    different cache entries)
-4. The cache is in-memory only (v5.3.0). Multi-user
-   Postgres-backed cache is a v5.4+ item
+4. Shared across instances when Redis is configured
 5. The user can force-refresh (the butler tells the user
    "I can check again" if they want a fresh fetch)
 6. Cached responses include the fetched_at timestamp
@@ -35,9 +38,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
+
+from app.services.shared_cache import (
+    SharedCache,
+    get_shared_cache,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -48,11 +55,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 # Per-service freshness windows in seconds.
-# Spotify: taste is slow-changing (30 min)
-# Strava: activities are slow (1 hour)
-# Notion: pages can change fast (5 min)
-# Todoist: tasks can change fast (5 min)
-# Pocket: read-later can wait (1 hour)
 DEFAULT_FRESHNESS_SECONDS: dict[str, int] = {
     "spotify": 30 * 60,
     "strava": 60 * 60,
@@ -60,6 +62,11 @@ DEFAULT_FRESHNESS_SECONDS: dict[str, int] = {
     "todoist": 5 * 60,
     "pocket": 60 * 60,
 }
+
+# The freshness window is a max — we never cache for
+# longer than this, even if the caller asks for a longer
+# TTL.
+MAX_FRESHNESS_SECONDS: int = 24 * 60 * 60  # 24h
 
 
 # ---------------------------------------------------------------------------
@@ -96,24 +103,29 @@ class IntegrationCache:
     """Per-user, per-service, per-query integration response
     cache with freshness windows.
 
-    The cache is keyed by (user_id, service_id, query_hash).
-    The query_hash is SHA-256 of the user's natural-language
-    question (so different questions get different cache
-    entries; "what should I listen to" and "what about
-    something quieter" don't share a cache entry).
+    v5.4.0: storage is delegated to a SharedCache (Redis
+    or in-memory). Freshness is checked here, after
+    fetching the entry from the cache.
     """
+
+    KEY_PREFIX = "integration"
 
     def __init__(
         self,
         *,
-        max_entries: int = 500,
+        cache: SharedCache | None = None,
         freshness: dict[str, int] | None = None,
     ) -> None:
-        self._cache: OrderedDict[
-            tuple[str, str, str], CachedIntegrationResponse
-        ] = OrderedDict()
-        self._max = max_entries
+        self._cache = cache or get_shared_cache()
         self._freshness = freshness or dict(DEFAULT_FRESHNESS_SECONDS)
+
+    @staticmethod
+    def _entry_key(user_id: str, service_id: str, query_hash: str) -> str:
+        return f"{IntegrationCache.KEY_PREFIX}:u:{user_id}:s:{service_id}:q:{query_hash}"
+
+    @staticmethod
+    def _user_prefix(user_id: str) -> str:
+        return f"{IntegrationCache.KEY_PREFIX}:u:{user_id}:"
 
     def freshness_for(self, service_id: str) -> int:
         """Get the freshness window for a service. Defaults
@@ -127,15 +139,15 @@ class IntegrationCache:
         query: str,
     ) -> CachedIntegrationResponse | None:
         """Return the cached response if fresh, else None."""
-        key = (user_id, service_id, self._hash_query(query))
-        cached = self._cache.get(key)
-        if cached is None:
+        key = self._entry_key(
+            user_id, service_id, self._hash_query(query)
+        )
+        entry = self._cache.get(key)
+        if entry is None:
             return None
-        if not cached.is_fresh():
+        if not entry.is_fresh():
             return None
-        # Move to end (LRU)
-        self._cache.move_to_end(key)
-        return cached
+        return entry
 
     def set(
         self,
@@ -146,7 +158,7 @@ class IntegrationCache:
         *,
         source_data: dict[str, Any] | None = None,
     ) -> CachedIntegrationResponse:
-        """Store a response. Evicts LRU if at capacity."""
+        """Store a response. TTL = min(freshness_for, MAX_FRESHNESS)."""
         query_hash = self._hash_query(query)
         entry = CachedIntegrationResponse(
             user_id=user_id,
@@ -157,9 +169,12 @@ class IntegrationCache:
             freshness_seconds=self.freshness_for(service_id),
             source_data=source_data or {},
         )
-        while len(self._cache) >= self._max:
-            self._cache.popitem(last=False)
-        self._cache[(user_id, service_id, query_hash)] = entry
+        ttl = min(entry.freshness_seconds, MAX_FRESHNESS_SECONDS)
+        self._cache.set(
+            self._entry_key(user_id, service_id, query_hash),
+            entry,
+            ttl_seconds=ttl,
+        )
         return entry
 
     def invalidate(
@@ -167,34 +182,24 @@ class IntegrationCache:
         user_id: str,
         service_id: str | None = None,
     ) -> int:
-        """Invalidate cache entries. If service_id is None,
-        all services for the user. Returns the count of
-        entries invalidated."""
-        count = 0
-        keys = list(self._cache.keys())
-        for k in keys:
-            uid, sid, qh = k
-            if uid == user_id and (service_id is None or sid == service_id):
-                del self._cache[k]
-                count += 1
-        return count
+        """Invalidate cache entries for a user. If
+        service_id is None, all services for the user."""
+        if service_id is None:
+            return self._cache.clear(
+                prefix=self._user_prefix(user_id)
+            )
+        # Build a specific prefix
+        return self._cache.clear(
+            prefix=f"{self._user_prefix(user_id)}s:{service_id}:"
+        )
 
     def stats(self) -> dict[str, Any]:
-        """Cache stats for the /api/admin/integration-cache endpoint."""
-        fresh = 0
-        stale = 0
-        for entry in self._cache.values():
-            if entry.is_fresh():
-                fresh += 1
-            else:
-                stale += 1
-        return {
-            "size": len(self._cache),
-            "fresh": fresh,
-            "stale": stale,
-            "max_entries": self._max,
-            "freshness": dict(self._freshness),
-        }
+        """Cache stats for the /api/admin/integration-cache
+        endpoint. For in-memory we can count fresh vs stale;
+        for Redis we approximate from the backend stats."""
+        stats = self._cache.stats()
+        stats["freshness"] = dict(self._freshness)
+        return stats
 
     def _hash_query(self, query: str) -> str:
         """SHA-256 of the normalized query."""
@@ -212,8 +217,9 @@ _default_cache: IntegrationCache | None = None
 def get_integration_cache() -> IntegrationCache:
     """Return the singleton integration cache for this process.
 
-    v5.3.0 ships a process-local cache. v5.4+ may add a
-    Postgres-backed cache for multi-instance installs.
+    v5.4.0: backed by SharedCache (Redis if BUTLER_REDIS_URL
+    is set, in-memory otherwise). For multi-instance installs,
+    set BUTLER_REDIS_URL and the cache will be shared.
     """
     global _default_cache
     if _default_cache is None:

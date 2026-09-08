@@ -624,8 +624,13 @@ def prune_old_backups(
     output_dir: Path,
     *,
     retention: dict[str, int] | None = None,
+    user_id: str | None = None,
 ) -> list[str]:
     """Prune old backups per the retention policy.
+
+    v5.4.0: if user_id is given, the per-user retention
+    override is used (if set). Otherwise the global
+    retention policy applies.
 
     Policy: keep N most recent within each bucket
     (daily/weekly/monthly). Archives older than the monthly
@@ -634,7 +639,9 @@ def prune_old_backups(
     Returns the list of deleted archive_ids.
     """
     if retention is None:
-        retention = DEFAULT_RETENTION
+        # v5.4.0: per-user override OR global default
+        from app.services.backup_user_policy import effective_retention
+        retention = effective_retention(user_id)
     manifest = _read_manifest(output_dir)
     archives = manifest.get("archives", [])
     if not archives:
