@@ -4,6 +4,117 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.3.1] - 2026-09-08 — Backup key from .env
+
+### Big-picture
+
+v5.3.0 shipped the backup module but the encryption key
+was only readable from `os.environ["BUTLER_BACKUP_KEY"]`
+— which the user had to set in their shell or systemd
+unit. v5.3.1 closes that loop: the key is now a
+first-class setting in `backend/.env`, wired through
+both pydantic-settings AND the backup module's
+`load_dotenv()` fallback.
+
+The user's setup is now:
+1. Generate a key:
+   `python3 -c "from cryptography.fernet import Fernet;
+   print(Fernet.generate_key().decode())"`
+2. Paste it into `backend/.env`:
+   `BUTLER_BACKUP_KEY=<the key>`
+3. Run a backup: `butler-backup backup`
+4. The archive is Fernet-encrypted at rest
+
+### What landed
+
+**Settings:**
+- `backend/app/core/config.py` gains 5 new fields:
+  - `butler_backup_key: str` (default "")
+  - `butler_backup_dir: Path` (default `~/.butler/backups`)
+  - `butler_backup_retention_daily: int` (default 7)
+  - `butler_backup_retention_weekly: int` (default 4)
+  - `butler_backup_retention_monthly: int` (default 3)
+  - `has_backup_key: bool` (property — true iff key is set)
+- `get_settings()` now re-exports `butler_backup_key` to
+  `os.environ` so the backup module's
+  `os.environ.get("BUTLER_BACKUP_KEY")` path picks it up
+- `get_settings()` also calls
+  `os.environ.setdefault("BUTLER_BACKUP_DIR", ...)` so the
+  default backup directory is always set
+
+**Backup module:**
+- `backend/app/services/backup.py` gains
+  `_ensure_dotenv_loaded()` (lazy, idempotent) +
+  `reset_dotenv_cache()` (test helper). The module
+  imports `load_dotenv` from python-dotenv (already in
+  requirements.txt) and reads `backend/.env` as a
+  fallback. Missing python-dotenv is handled gracefully
+  (no-op + set the loaded flag so we don't keep trying).
+
+**Documentation:**
+- `backend/.env.example` gains a new "Backup (v5.3.1)"
+  section with the key generation command, the
+  durability note ("store the key in a password manager
+  or hardware key"), and the retention defaults.
+  BUTLER_BACKUP_KEY is documented as "leave empty to
+  disable backups".
+
+**Tests:**
+- `backend/tests/test_backup_key_env.py` (18 tests):
+  Settings reads key from env var, has_backup_key
+  property, default backup dir, key re-exported to
+  os.environ, BUTLER_BACKUP_DIR setdefault, backup
+  module _get_encryption_key() reads from os.environ,
+  fallback to BUTLER_MASTER_KEY, empty when nothing
+  set, load_dotenv doesn't raise when no .env, missing
+  python-dotenv is handled, dotenv_loaded flag is
+  idempotent, reset_dotenv_cache works, end-to-end
+  encrypt+decrypt with env-set key, build_archive
+  produces a decryptable archive with env-set key.
+
+### Tests
+
+**18 new tests** in test_backup_key_env.py.
+
+**Total: 989 unit + 63 e2e = 1052 checks** (was 971 + 63
+= 1034 in v5.3.0; +18 unit).
+
+**New runner: `backend/tests/run_v531_tests.py`**. Added
+to `run_all.sh`.
+
+### Architectural notes
+
+The backup module intentionally doesn't import from
+`app.core.config`. The Settings class is the FastAPI
+app's config; the backup module is also used by the
+CLI (cron, ad-hoc). The CLI doesn't go through the
+Settings class. So instead of importing the Settings,
+we re-export the key to `os.environ` on app startup
+and have a `load_dotenv()` safety net for the CLI.
+
+If the user starts the FastAPI app with `uvicorn`, the
+Settings re-export runs and `BUTLER_BACKUP_KEY` is
+in the env. The CLI then sees it via `os.environ.get`.
+
+If the user runs the CLI directly (cron, ad-hoc
+backup), the `load_dotenv()` fallback reads the key
+from `backend/.env`. Either path works.
+
+### Migration notes
+
+No new migration. Users upgrading from v5.3.0 should
+add `BUTLER_BACKUP_KEY=<their key>` to `backend/.env`.
+If they had it set in their shell / systemd, that
+still works (env vars take precedence over .env).
+
+### Next: v5.4
+
+Same as before: multi-instance shared cache (Redis) +
+first-party OAuth client registration + settings page
+widget for backup status.
+
+---
+
 ## [5.3.0] - 2026-09-08 — Backups, restore, caching, OAuth state persistence
 
 ### Big-picture
