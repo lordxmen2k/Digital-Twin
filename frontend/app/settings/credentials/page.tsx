@@ -26,6 +26,10 @@
 
 import { useEffect, useState } from "react";
 import { api, apiDelete, ApiError } from "../../api-client";
+import { BackupWidget } from "../../../components/settings/BackupWidget";
+import { CacheWidget } from "../../../components/settings/CacheWidget";
+import { OAuthClientsWidget } from "../../../components/settings/OAuthClientsWidget";
+import { RetentionWidget } from "../../../components/settings/RetentionWidget";
 import {
   Loader2,
   Key,
@@ -259,6 +263,22 @@ export default function CredentialsPage() {
           onSave={(token, label) => handleAdd(adding, token, label)}
         />
       )}
+
+      {/* v5.5.0: Data management section — backup, cache,
+          OAuth clients, retention widgets. */}
+      <div className="border-t border-gray-200 pt-6 mt-6 space-y-4">
+        <h2 className="text-lg font-semibold text-gray-900">Data management</h2>
+        <p className="text-sm text-gray-500 -mt-2">
+          Backups, cache, OAuth client registration, and retention
+          policy. v5.5.0+ — the butler now ships React widgets
+          for each of these so you can manage them without
+          dropping to the CLI.
+        </p>
+        <BackupWidget />
+        <OAuthClientsWidget />
+        <CacheWidget />
+        <RetentionWidget />
+      </div>
     </div>
   );
 }
