@@ -490,8 +490,10 @@ class RegisterUIComponentTests(unittest.TestCase):
     def test_oauth_register_flow_has_polling(self):
         p = backend_dir.parent / "frontend" / "components" / "settings" / "OAuthRegisterFlow.tsx"
         content = p.read_text()
-        # Polling for callback completion
-        self.assertIn("refresh-status", content)
+        # v5.7.0: polling is via /callback-completed
+        # (fast path) instead of /refresh-status. The
+        # 3s polling was removed in v5.7.0.
+        self.assertIn("callback-completed", content)
         self.assertIn("setTimeout", content)
 
     def test_oauth_clients_widget_uses_register_flow(self):
