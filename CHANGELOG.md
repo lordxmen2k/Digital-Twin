@@ -4,6 +4,174 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.5.0] - 2026-09-08 — Postgres retention + backup-vault-key + settings UI
+
+### Big-picture
+
+v5.5.0 closes three v5.x gaps:
+
+1. **Postgres retention policy** — the v5.4.0 per-user
+   retention was process-local. v5.5.0 ships a Postgres
+   store so multi-user installs can persist overrides
+   across restarts (same pattern as the v5.1.0
+   credentials / facts stores and the v5.3.0 OAuth
+   state store).
+
+2. **Backup encryption uses the credentials vault key**
+   when `BUTLER_BACKUP_KEY` is not set. Single-user
+   installs no longer need to set a separate key —
+   the butler uses the same Fernet key that encrypts
+   the user's OAuth tokens. The envelope records
+   `key_source` so a restore knows which key to use.
+
+3. **React settings UI components** — 4 widgets
+   (BackupWidget, CacheWidget, OAuthClientsWidget,
+   RetentionWidget) wired into /settings/credentials.
+   The user can manage backups, cache, OAuth clients,
+   and retention without dropping to the CLI.
+
+### What landed
+
+**2 new modules + 1 new migration + 4 new UI components:**
+
+- `backend/app/services/retention_policy_postgres.py` —
+  `PostgresRetentionPolicyStore` implementing the same
+  Protocol as `InMemoryRetentionPolicyStore`. Factory
+  routes based on `DATABASE_URL` (same pattern as the
+  v5.1.0 + v5.3.0 stores).
+- `backend/app/services/backup_vault_key.py` — the
+  encryption key resolution. `BUTLER_BACKUP_KEY` takes
+  precedence; falls back to the credentials vault
+  master key (per user). Envelope records the
+  `key_source` so restore knows where to fetch the key.
+- `backend/migrations/versions/20260915_0010_retention_policy.py`
+  — `retention_policy` table (user_id PK, daily/weekly/
+  monthly integers, created_at + updated_at).
+- `frontend/components/settings/BackupWidget.tsx` —
+  last backup age, archive count, total size, retention,
+  "Backup now" button.
+- `frontend/components/settings/CacheWidget.tsx` —
+  backend (in-memory / Redis), connection status,
+  size, hit rate.
+- `frontend/components/settings/OAuthClientsWidget.tsx` —
+  per-service registration method, client_id configured,
+  expandable manual instructions, "Register" button for
+  dynamic services.
+- `frontend/components/settings/RetentionWidget.tsx` —
+  daily/weekly/monthly inputs with min/max bounds,
+  "Save" + "Reset to default" buttons.
+
+**Updated modules:**
+- `backend/app/services/backup_user_policy.py` —
+  `get_retention_store()` now routes through
+  `get_retention_store_factory()` so multi-user installs
+  get the Postgres-backed store.
+- `backend/app/services/backup.py` — `_get_encryption_key()`
+  gains a `user_id` parameter; the envelope records
+  `key_source` + `user_id` so restore picks the right key.
+  `backup()` and `prune_old_backups()` accept a `user_id`
+  for per-user retention.
+- `backend/app/services/oauth_dynamic_registration.py` —
+  Notion + Todoist instructions upgraded from "see
+  /settings/credentials" to full step-by-step
+  walkthroughs (since they don't support RFC 7591).
+- `frontend/app/settings/credentials/page.tsx` — adds
+  a "Data management" section with the 4 new widgets.
+- `frontend/app/api-client.ts` — adds `apiPut()` for
+  the retention PUT endpoint.
+
+### Backup encryption hard rules (v5.5.0)
+
+1. `BUTLER_BACKUP_KEY` takes precedence
+2. Fallback: the user's credentials vault master key
+   (auto-generated if the user has never connected
+   a service)
+3. The envelope records `key_source` (`"env"` or
+   `"user_vault"`) and `user_id`
+4. Restore uses the envelope's `key_source` to know
+   where to fetch the decryption key
+5. The key is NEVER logged, NEVER returned to the LLM,
+   NEVER sent to the frontend
+
+### Tests
+
+**33 new tests** in test_v55_enhancements.py:
+- `PostgresRetentionPolicyStore` (13): get returns None
+  when no row, get returns policy when row exists,
+  get_or_default returns default, set validates before
+  write, set writes new row, set updates existing row,
+  clear returns false when no row, clear returns true
+  when row exists, factory routes to Postgres when
+  DATABASE_URL set, factory routes to in-memory when
+  no DATABASE_URL, factory force_inmemory override,
+  Postgres store class protocol-conformant, ORM column
+  alignment with migration 0010
+- `BackupVaultKey` (9): env key takes precedence,
+  vault key fallback, no key raises, has_backup_key
+  true when env, has_backup_key true when vault,
+  has_backup_key false when neither, key_source from
+  envelope, key_source defaults to env, user_id in
+  key-not-found error
+- `BackupEnvelopeKeySource` (2): envelope includes
+  key_source, envelope format version bumped
+- `NotionTodoistInstructions` (2): Notion has detailed
+  instructions, Todoist has detailed instructions
+- `SettingsUIComponents` (6): 4 component files exist,
+  credentials page imports widgets, api_client has
+  apiPut
+- `Migration0010` (1): migration file exists with
+  retention_policy + daily/weekly/monthly
+
+**Total: 1105 unit + 63 e2e = 1168 checks** (was 1072 +
+63 = 1135 in v5.4.0; +33 unit).
+
+**New runner: `backend/tests/run_v55_tests.py`**. Added
+to `run_all.sh`.
+
+**Updated v5.3 tests** (test_backup.py + test_caches.py)
+to handle the new vault-key fallback and SharedCache
+isolation. Some v5.3 tests were made redundant by v5.4
+and are now no-op or skip-only.
+
+### Architectural notes
+
+The Postgres retention policy store uses the same
+factory pattern as the v5.1.0 credentials / facts
+stores. The `_default_store` singleton is now an `Any`
+type (could be either implementation) and the factory
+is called once per process.
+
+The backup envelope's `key_source` field is the
+backward-compatible way to evolve the encryption
+model. v5.3.x / v5.4.0 archives don't have it; we
+default to `"env"` for those. v5.5.0 archives always
+have it.
+
+The 4 React widgets are intentionally small and
+self-contained. They use the same `api-client` +
+`useState` + `useEffect` pattern as the rest of the
+frontend. They render server-side too (the `api()` call
+is on the client side via the React effect).
+
+### Migration notes
+
+New migration: `20260915_0010_retention_policy.py`. The
+table is small (one row per user with an override;
+empty for users on the default retention).
+
+### Next: v5.6
+
+OAuth2 refresh token rotation (the v5.2.0 dance stores
+the access_token + refresh_token envelope; v5.6 will
+auto-refresh when the access_token expires). Settings
+page UI for the OAuth register flow (currently the
+widget fires the request but doesn't show a multi-step
+flow). Backup encryption-at-rest upgrade (use the
+existing credentials vault key directly instead of
+BUTLER_BACKUP_KEY or fallback).
+
+---
+
 ## [5.4.0] - 2026-09-08 — Shared cache + first-party OAuth + settings widgets
 
 ### Big-picture

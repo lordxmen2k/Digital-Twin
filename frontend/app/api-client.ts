@@ -90,6 +90,14 @@ export async function apiPatch<T = any>(path: string, body: any): Promise<T> {
   });
 }
 
+// Convenience: PUT with a JSON body (v5.5.0)
+export async function apiPut<T = any>(path: string, body: any): Promise<T> {
+  return api<T>(path, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
 // Convenience: DELETE
 export async function apiDelete<T = any>(path: string): Promise<T> {
   return api<T>(path, { method: "DELETE" });

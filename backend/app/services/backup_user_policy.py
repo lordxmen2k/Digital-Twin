@@ -150,15 +150,30 @@ class InMemoryRetentionPolicyStore:
         return list(self._policies.values())
 
 
-_default_store: InMemoryRetentionPolicyStore | None = None
+_default_store: Any = None
 
 
-def get_retention_store() -> InMemoryRetentionPolicyStore:
-    """Return the singleton retention policy store."""
+def get_retention_store() -> Any:
+    """Return the retention policy store for this install.
+
+    v5.5.0: routes through get_retention_store_factory()
+    so multi-user installs get the Postgres-backed store.
+    The factory is cached in a process-local singleton.
+    """
     global _default_store
     if _default_store is None:
-        _default_store = InMemoryRetentionPolicyStore()
+        from app.services.retention_policy_postgres import (
+            get_retention_store_factory,
+        )
+        _default_store = get_retention_store_factory()
     return _default_store
+
+
+def reset_retention_store() -> None:
+    """Test helper: clear the singleton so the next call
+    re-runs the factory."""
+    global _default_store
+    _default_store = None
 
 
 # ---------------------------------------------------------------------------
