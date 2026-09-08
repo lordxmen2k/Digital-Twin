@@ -48,6 +48,7 @@ RUNNERS=(
     "run_v55_tests"
     "run_v56_tests"
     "run_v57_tests"
+    "run_v58_tests"
 )
 
 TOTAL_PASS=0
