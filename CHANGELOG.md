@@ -4,6 +4,189 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.7.0] - 2026-09-08 — Background scheduler + audit log UI + cross-tab callback + vault key rotation
+
+### Big-picture
+
+v5.6.0 shipped automatic token refresh, but it was
+synchronous: the butler only refreshed the token
+when the user (or the LLM) tried to use it. v5.7.0
+takes the next step and adds the rest of the OAuth
+lifecycle:
+
+1. **Background scheduler** — a daemon thread that
+   sweeps every hour and proactively refreshes all
+   expiring credentials, even when the butler is
+   idle. Off by default (the v5.6.0 synchronous
+   refresh is enough for local-first installs);
+   enable it for always-on / multi-user installs.
+2. **Audit log UI** — the user can see the most
+   recent 50 refresh attempts on /settings.
+3. **Cross-tab callback signaling** — the v5.6.0
+   register flow polled /refresh-status every 3s.
+   v5.7.0 replaces that with a faster
+   /callback-completed endpoint that the OAuth
+   callback tab writes to when it finishes. The
+   register tab polls every 500ms and knows within
+   500ms when the callback tab is done.
+4. **Vault key rotation** — until v5.7.0, there was
+   no way to change the master key without losing
+   the encrypted credentials. v5.7.0 ships a
+   rotation helper (with a dry-run mode) that
+   generates a new Fernet key, re-encrypts every
+   credential in place, and returns the new key for
+   the user to set as BUTLER_MASTER_KEY.
+
+### What landed
+
+**4 new modules + 2 new React components:**
+
+- `backend/app/services/token_refresh_scheduler.py` —
+  `TokenRefreshScheduler` (daemon thread, start/stop,
+  sweep_once, stats), `RefreshTargetProvider` Protocol,
+  `InMemoryRefreshTargetProvider` (walks the in-memory
+  vault).
+- `backend/app/api/oauth_callback_postmessage.py` —
+  `InMemoryCallbackEventStore` (per-user + per-service
+  events, 60-second TTL), `GET /api/oauth/{service}/callback-completed`.
+- `backend/app/services/vault_key_rotation.py` —
+  `rotate_user_key()` (full + dry-run), `generate_new_key()`,
+  `RotationResult` dataclass, 2 error classes.
+- `backend/app/api/scheduler_and_vault.py` — 6 HTTP
+  endpoints: scheduler stats/start/stop/sweep-now +
+  vault rotate-key + rotate-key/dry-run.
+- `frontend/components/settings/RefreshLogWidget.tsx` —
+  the audit log widget (per-service filter, last 50
+  attempts).
+- `frontend/components/settings/SchedulerAndVaultWidget.tsx` —
+  the scheduler + vault key rotation widget (2 cards
+  in one component).
+
+**Updated modules:**
+- `frontend/components/settings/OAuthRegisterFlow.tsx` —
+  v5.6.0 polled /refresh-status every 3s. v5.7.0
+  polls /callback-completed every 500ms.
+- `frontend/app/settings/credentials/page.tsx` — the
+  page now uses the 2 new widgets (refresh log,
+  scheduler + vault).
+
+### Token refresh scheduler hard rules
+
+1. The scheduler runs in a daemon thread (doesn't
+   block the main process)
+2. The default interval is 1 hour (configurable
+   via TokenRefreshScheduler constructor)
+3. The first sweep happens at scheduler start
+   (warm-up)
+4. Refresh failures don't kill the scheduler —
+   they're logged + counted, the loop continues
+5. The scheduler can be started/stopped multiple
+   times safely (idempotent)
+6. On stop, the thread joins with a 5-second timeout
+7. Stats are exposed via /api/oauth/scheduler/stats
+   + the settings UI
+8. The scheduler can run a single sweep on demand
+   (synchronous mode) — used by
+   POST /api/oauth/scheduler/sweep-now
+
+### Cross-tab callback hard rules
+
+1. The store is per-user + per-service (a Spotify
+   callback doesn't trigger a Strava callback
+   signal)
+2. Events expire after 60 seconds (don't leak stale
+   signals)
+3. The store is process-local (multi-user installs
+   need a Postgres-backed version, v5.7.1+)
+4. The endpoint is idempotent — polling it again
+   returns the same result for the same event
+
+### Vault key rotation hard rules
+
+1. The new key is generated via Fernet.generate_key()
+   (cryptographically secure)
+2. Every credential is re-encrypted atomically
+3. If any credential fails to re-encrypt, the
+   rotation is rolled back (best-effort)
+4. The old key is NEVER logged or returned
+5. The new key is returned only via the API response
+   to the caller (the user has to set it in their env)
+6. The rotation can be dry-run: validate that all
+   credentials can be re-encrypted without actually
+   committing the change
+7. Per-user rotation: rotate the master key for one
+   user at a time (for multi-user installs)
+
+### Tests
+
+**29 new tests** in test_v57_enhancements.py:
+- Scheduler lifecycle (5): initial_state_not_running,
+  start_then_stop, double_start_raises, stop_when_not_running,
+  stats_initial
+- Scheduler sweep (4): with_no_targets, with_empty_provider,
+  with_target_that_needs_refresh, sweep_failure_logged
+- Refresh log integration (1): sweep_records_success_to_log
+- CallbackEventStore (7): record_and_get, get_when_not_recorded,
+  record_failure, per_user_per_service, clear,
+  clear_when_not_recorded, ttl_expiry, cleanup_expired
+- VaultKeyRotation (5): generate_new_key, no_credentials_raises,
+  no_master_key_raises, dry_run_succeeds,
+  full_rotation_changes_ciphertext,
+  dry_run_does_not_change_ciphertext
+- HTTP endpoints (1): callback_completed_endpoint
+- React widgets (4): refresh_log_widget_exists,
+  scheduler_and_vault_widget_exists,
+  credentials_page_uses_new_widgets,
+  oauth_register_flow_uses_callback_completed
+
+**Total: 1168 unit + 63 e2e = 1231 checks** (was 1139 +
+63 = 1202 in v5.6.0; +29 unit).
+
+**Updated v5.6 test** for the OAuthRegisterFlow polling
+(now checks for /callback-completed instead of
+/refresh-status).
+
+**New runner: `backend/tests/run_v57_tests.py`**. Added
+to `run_all.sh`.
+
+### Architectural notes
+
+The scheduler is opt-in. The user enables it via
+`BUTLER_REFRESH_SCHEDULER_ENABLED=true` (the env var
+is read in a future CLI helper) or the settings UI.
+The default for local-first installs is OFF — the
+synchronous refresh is enough.
+
+The cross-tab signaling is a polling-based solution
+for v5.7.0. A true postMessage channel is planned
+for v5.7.1 (when we add the OAuth callback as a
+real full-page redirect).
+
+The vault key rotation is a one-shot operation. The
+user must persist the new key to BUTLER_MASTER_KEY
+and restart the butler before the rotation takes
+effect. (Otherwise the butler would lose access to
+the credentials, since the old master key wouldn't
+match the new encrypted values.)
+
+### Migration notes
+
+No new migrations in v5.7.0. The audit log is in
+memory; the Postgres-backed version is planned for
+v5.7.1 (same pattern as the v5.5.0 retention
+policy store).
+
+### Next: v5.8
+
+Postgres-backed audit log + refresh log (multi-user
+installs). True postMessage channel for the OAuth
+callback (no more polling). A "credential age" UI
+that shows the user how old each credential is and
+whether it's time to re-register. Cross-tab sync of
+the credentials widget via BroadcastChannel.
+
+---
+
 ## [5.6.0] - 2026-09-08 — OAuth token refresh + multi-step register UI
 
 ### Big-picture
