@@ -343,10 +343,14 @@ class CallbackEventStoreTests(unittest.TestCase):
         self.assertFalse(cleared)
 
     def test_ttl_expiry(self):
-        # Patch the constant to make the test fast
-        original = postmessage_mod.EVENT_TTL_SECONDS
+        # v5.8.0: EVENT_TTL_SECONDS is re-exported from
+        # callback_event_store_postgres. Patch the
+        # source module (where the in-memory store's
+        # get() actually reads the constant).
+        import app.services.callback_event_store_postgres as source_mod
+        original = source_mod.EVENT_TTL_SECONDS
         try:
-            postmessage_mod.EVENT_TTL_SECONDS = 0
+            source_mod.EVENT_TTL_SECONDS = 0
             store = postmessage_mod.get_callback_event_store()
             store.record("u1", "spotify", success=True)
             # Wait for expiry
@@ -354,12 +358,13 @@ class CallbackEventStoreTests(unittest.TestCase):
             # Now it should be None
             self.assertIsNone(store.get("u1", "spotify"))
         finally:
-            postmessage_mod.EVENT_TTL_SECONDS = original
+            source_mod.EVENT_TTL_SECONDS = original
 
     def test_cleanup_expired(self):
-        original = postmessage_mod.EVENT_TTL_SECONDS
+        import app.services.callback_event_store_postgres as source_mod
+        original = source_mod.EVENT_TTL_SECONDS
         try:
-            postmessage_mod.EVENT_TTL_SECONDS = 0
+            source_mod.EVENT_TTL_SECONDS = 0
             store = postmessage_mod.get_callback_event_store()
             store.record("u1", "spotify", success=True)
             store.record("u2", "strava", success=True)
@@ -367,7 +372,7 @@ class CallbackEventStoreTests(unittest.TestCase):
             n = store.cleanup_expired()
             self.assertEqual(n, 2)
         finally:
-            postmessage_mod.EVENT_TTL_SECONDS = original
+            source_mod.EVENT_TTL_SECONDS = original
 
 
 # ---------------------------------------------------------------------------
