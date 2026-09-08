@@ -60,7 +60,11 @@ def trigger_backup(
     output_dir: str | None = None,
 ) -> dict[str, Any]:
     """Run a backup. The encryption key must be set in the
-    environment (BUTLER_BACKUP_KEY or BUTLER_MASTER_KEY)."""
+    environment (BUTLER_BACKUP_KEY or BUTLER_MASTER_KEY).
+    The Settings class re-exports the .env value to
+    os.environ on startup; if for some reason the env var
+    isn't set yet, _ensure_dotenv_loaded is called as a
+    safety net."""
     db_url = os.environ.get("DATABASE_URL", "")
     if not db_url:
         raise HTTPException(

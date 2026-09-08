@@ -122,6 +122,14 @@ class Settings(BaseSettings):
     audio_storage_ttl_seconds: int = 300  # Audio deleted 5 min after transcription
     conversation_history_max_turns: int = 50  # Last N turns kept in context window
 
+    # Backup (v5.3.1) — Fernet-encrypted archive support
+    # Generate with:  python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    butler_backup_key: str = ""  # Fernet key (44 chars base64url). Empty = backups disabled
+    butler_backup_dir: Path = Path.home() / ".butler" / "backups"  # Where archives are written
+    butler_backup_retention_daily: int = 7  # Keep N most recent within 24h
+    butler_backup_retention_weekly: int = 4  # Keep N most recent within 7d
+    butler_backup_retention_monthly: int = 3  # Keep N most recent within 30d
+
     @property
     def is_dev(self) -> bool:
         return self.app_env == "dev"
@@ -130,8 +138,28 @@ class Settings(BaseSettings):
     def is_prod(self) -> bool:
         return self.app_env == "prod"
 
+    @property
+    def has_backup_key(self) -> bool:
+        """True iff a backup encryption key is configured.
+        Backups refuse to run without a key (so we never
+        silently write plaintext PII to disk)."""
+        return bool(self.butler_backup_key)
+
 
 @lru_cache
 def get_settings() -> Settings:
-    """Singleton settings instance."""
-    return Settings()
+    """Singleton settings instance. Also writes the
+    backup-related vars into os.environ so that the
+    backup module's os.environ.get() calls see them
+    (the module is decoupled from the Settings class to
+    keep the import graph simple)."""
+    s = Settings()
+    if s.butler_backup_key:
+        # Re-export to os.environ so the backup module's
+        # simpler os.environ.get path picks them up
+        import os
+        os.environ["BUTLER_BACKUP_KEY"] = s.butler_backup_key
+    os.environ.setdefault(
+        "BUTLER_BACKUP_DIR", str(s.butler_backup_dir)
+    )
+    return s
