@@ -15,6 +15,7 @@
 
 import { useEffect, useState } from "react";
 import { api, apiPost, ApiError } from "../../app/api-client";
+import { OAuthRegisterFlow, RefreshNowButton } from "./OAuthRegisterFlow";
 import { Loader2, CheckCircle2, XCircle, Zap, BookOpen, ChevronDown, ChevronRight } from "lucide-react";
 
 type ServiceStatus = {
@@ -36,7 +37,6 @@ export function OAuthClientsWidget() {
   const [data, setData] = useState<WidgetData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [registering, setRegistering] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<string | null>(null);
 
   async function load() {
@@ -53,26 +53,8 @@ export function OAuthClientsWidget() {
     load();
   }, []);
 
-  async function registerService(serviceId: string) {
-    setRegistering(serviceId);
-    setLastResult(null);
-    try {
-      const result = await apiPost<{ client_id_preview: string; client_secret_written_to_env: boolean }>(
-        `/api/oauth/${serviceId}/register`,
-        {},
-      );
-      setLastResult(
-        `${serviceId} registered (client ${result.client_id_preview}, secret ${
-          result.client_secret_written_to_env ? "written to .env" : "missing"
-        })`,
-      );
-      await load();
-    } catch (e) {
-      setLastResult(`Registration failed: ${e instanceof ApiError ? e.message : String(e)}`);
-    } finally {
-      setRegistering(null);
-    }
-  }
+  // The dynamic registration now lives in OAuthRegisterFlow
+  // (v5.6.0). The old inline registerService is removed.
 
   if (error) {
     return (
@@ -101,7 +83,6 @@ export function OAuthClientsWidget() {
       <ul className="divide-y">
         {data.services.map((s) => {
           const isExpanded = expandedId === s.service_id;
-          const isRegistering = registering === s.service_id;
           return (
             <li key={s.service_id} className="px-4 py-3">
               <div className="flex items-center justify-between">
@@ -133,14 +114,13 @@ export function OAuthClientsWidget() {
                 </div>
                 <div className="flex items-center gap-2">
                   {s.registration_method === "dynamic" && !s.client_id_configured && (
-                    <button
-                      onClick={() => registerService(s.service_id)}
-                      disabled={isRegistering}
-                      className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      {isRegistering && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Register
-                    </button>
+                    <OAuthRegisterFlow
+                      service={s}
+                      onSuccess={load}
+                    />
+                  )}
+                  {s.client_id_configured && s.supports_oauth && (
+                    <RefreshNowButton serviceId={s.service_id} />
                   )}
                   {s.registration_method === "manual" && s.instructions.length > 0 && (
                     <button

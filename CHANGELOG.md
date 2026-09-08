@@ -4,6 +4,148 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.6.0] - 2026-09-08 — OAuth token refresh + multi-step register UI
+
+### Big-picture
+
+v5.6.0 ships the next layer of the OAuth story:
+
+1. **Automatic token refresh** — Spotify access tokens
+   expire after 1 hour; Strava after 6 hours. Until
+   v5.6.0, the butler would just fail and the user had
+   to reconnect. v5.6.0 uses the refresh_token to
+   fetch a new access_token automatically, on demand
+   (when the credential is read) and on schedule (a
+   future background scheduler). The new envelope
+   overwrites the old one in the credentials vault.
+   An audit log records every refresh.
+
+2. **Multi-step register UI** — the v5.5.0 OAuth
+   clients widget had a single "Register" button that
+   redirected the user. v5.6.0 replaces it with a
+   4-state component (idle → starting → waiting →
+   done) that walks the user through the OAuth
+   dance. The widget polls /refresh-status every
+   3s for up to 60s. The user gets a clear
+   "Waiting for you to approve on the provider's
+   site…" message.
+
+3. **Refresh-now button** — the credentials widget
+   also has a "Refresh now" button for each connected
+   service. The user can force a refresh and see the
+   new expiry time.
+
+### What landed
+
+**1 new module + 1 new migration + 1 new React
+component:**
+
+- `backend/app/services/oauth_token_refresh.py` —
+  `TokenEnvelope` dataclass, `parse_envelope()` +
+  `serialize_envelope()`, `refresh_token()` (with
+  mocked HTTP for tests), `maybe_refresh_credential()`
+  (the on-demand refresh helper), `InMemoryRefreshLog`
+  (audit trail), and 4 error classes.
+- `backend/migrations/versions/20260915_0011_oauth_refresh_log.py`
+  — `oauth_refresh_log` table (user_id + service_id +
+  credential_id, refreshed_at, success, error).
+- `frontend/components/settings/OAuthRegisterFlow.tsx`
+  — 4-state register component + `RefreshNowButton`
+  subcomponent. Polls the callback status; falls back
+  to /start if /register doesn't apply.
+
+**Updated modules:**
+- `frontend/components/settings/OAuthClientsWidget.tsx` —
+  the v5.5.0 inline `registerService` is removed; the
+  widget uses `OAuthRegisterFlow` for dynamic services
+  and `RefreshNowButton` for already-connected ones.
+- `backend/app/api/oauth_refresh.py` (new) — 3 HTTP
+  endpoints: `POST /api/oauth/{service}/refresh-now`,
+  `GET /api/oauth/{service}/refresh-status`,
+  `GET /api/oauth/refresh-log`.
+
+### Token refresh hard rules
+
+1. The refresh_token is NEVER returned to the LLM, the
+   frontend, or the logs
+2. Refresh is atomic — the new envelope is written only
+   on successful refresh
+3. The default refresh buffer is 5 minutes (configurable)
+4. Services without refresh_token (Pocket) skip the
+   refresh and stay expired (no error, just no-op)
+5. Refresh failures are logged to the audit trail but
+   the old envelope stays in the vault
+6. The refresh runs synchronously on credential read
+   in v5.6.0. A background scheduler is planned for
+   v5.6.1 (the log + HTTP endpoints are ready for it)
+
+### Tests
+
+**34 new tests** in test_v56_enhancements.py:
+- `TokenEnvelope` (5): not_expired_when_no_expires_at,
+  expired_in_the_past, not_expired_in_the_future,
+  needs_refresh_with_buffer, custom_buffer
+- `EnvelopeParse` (5): with_all_fields, minimal,
+  serialize_round_trip, missing_access_token_raises,
+  decrypt_failure_raises
+- `RefreshToken` (7): pocket_not_supported,
+  non_oauth_service_not_supported, unknown_service,
+  spotify_refresh_success, refresh_400_raises_failed,
+  no_client_id_raises, missing_access_token_raises
+- `MaybeRefresh` (4): no_refresh_when_fresh,
+  refresh_when_expired, force_refresh_even_when_fresh,
+  refresh_fails_without_refresh_token
+- `InMemoryRefreshLog` (5): record_and_list_recent,
+  list_for_service, list_for_user, singleton, reset
+- `Errors` (3): base, unsupported, failed
+- `Migration0011` (1): migration file exists with the
+  right columns
+- `RegisterUI` (4): OAuthRegisterFlow file exists with
+  multi-step states, polling logic, OAuthClientsWidget
+  uses the new flow, credentials page includes all 4
+  widgets
+
+**Total: 1139 unit + 63 e2e = 1202 checks** (was 1105 +
+63 = 1168 in v5.5.0; +34 unit).
+
+**New runner: `backend/tests/run_v56_tests.py`**. Added
+to `run_all.sh`.
+
+### Architectural notes
+
+The token refresh is intentionally synchronous in
+v5.6.0. The audit log + HTTP endpoints are the
+infrastructure for a future background scheduler
+(v5.6.1+). The synchronous path is correct for the
+"on demand" case (the credential is read, the token
+is expired, the butler refreshes it before using it).
+
+The OAuthRegisterFlow component handles the case where
+the user comes back from the provider's site in a
+different tab. The poll loop runs for up to 60s; if
+the user takes longer, they can click "Try again" to
+restart the flow.
+
+### Migration notes
+
+New migration: `20260915_0011_oauth_refresh_log.py`. The
+table is append-only (no updates). For multi-user
+installs, the audit log survives restarts. The
+single-user in-memory log also works but is reset on
+restart.
+
+### Next: v5.7
+
+Background scheduler for token refresh (run every hour
+across all credentials). Settings page UI for the
+"audit log" view (so the user can see the last 50
+refresh attempts). Cross-tab postMessage when the OAuth
+callback returns (so the register widget knows
+immediately). Vault key rotation (so the user can
+change their master key without losing credentials).
+
+---
+
 ## [5.5.0] - 2026-09-08 — Postgres retention + backup-vault-key + settings UI
 
 ### Big-picture
