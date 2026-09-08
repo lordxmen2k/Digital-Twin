@@ -4,6 +4,181 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.8.0] - 2026-09-08 — Postgres audit log + Postgres callback store + credential age UI + cross-tab sync
+
+### Big-picture
+
+v5.8.0 is the "make it production-grade for
+multi-user installs" release. The v5.6.0 / v5.7.0
+audit log + callback store were in-memory. v5.8.0
+makes them pluggable (factory-based) with Postgres
+backends, so multi-instance butler installs share
+state across processes. Plus the long-requested
+"credential age" UI and a BroadcastChannel-based
+cross-tab sync for the settings page.
+
+1. **Postgres audit log** — the v5.6.0
+   InMemoryRefreshLog was process-local. v5.8.0 adds
+   PostgresRefreshLog (Postgres-backed, same
+   `oauth_refresh_log` table from migration 0011).
+2. **Postgres callback store** — the v5.7.0
+   InMemoryCallbackEventStore was process-local.
+   v5.8.0 adds PostgresCallbackEventStore (Postgres-
+   backed, new `oauth_callback_events` table from
+   migration 0012) with `SELECT FOR UPDATE` for
+   multi-instance safety.
+3. **Credential age UI** — a new widget on
+   /settings/credentials that shows each active
+   credential's age, last-used time, and freshness
+   indicator (Fresh / Aging / Stale). The user can
+   see which connections are getting old and might
+   need a re-register.
+4. **Cross-tab sync via BroadcastChannel** — when
+   the user has /settings/credentials open in
+   multiple tabs, the widgets stay in sync without
+   polling. The user revokes a credential in one
+   tab, the other tab updates within milliseconds.
+
+### What landed
+
+**4 new modules + 1 new migration + 1 new React
+component + 1 new React hook:**
+
+- `backend/app/services/refresh_log_postgres.py` —
+  `PostgresRefreshLog` (uses migration 0011's
+  oauth_refresh_log table), `RefreshLog` Protocol,
+  `RefreshLogEntry` dataclass, factory
+  (`get_refresh_log`).
+- `backend/app/services/callback_event_store_postgres.py` —
+  `PostgresCallbackEventStore` (uses migration
+  0012's oauth_callback_events table, `SELECT FOR
+  UPDATE` for multi-instance safety), re-exports
+  the v5.7.0 `InMemoryCallbackEventStore` and
+  `CallbackEvent` for backward compatibility, factory
+  (`get_callback_event_store`).
+- `backend/migrations/versions/20260915_0012_oauth_callback_events.py` —
+  `oauth_callback_events` table
+  (PRIMARY KEY (user_id, service_id), event_id,
+  completed_at, success, error).
+- `frontend/components/settings/CredentialAgeWidget.tsx` —
+  shows each active credential's age, last-used
+  time, and freshness indicator. Revoke button.
+- `frontend/lib/broadcastChannel.ts` —
+  `useBroadcastChannel` hook + `postBroadcast`
+  helper. Falls back to no-op if BroadcastChannel
+  is not supported (older browsers).
+
+**Updated modules:**
+- `backend/app/api/oauth_callback_postmessage.py` —
+  the v5.7.0 module re-exports from the v5.8.0
+  `callback_event_store_postgres` module. The
+  factory-based `get_callback_event_store()` now
+  returns Postgres (when DATABASE_URL is set) or
+  in-memory (when not set).
+- `frontend/app/settings/credentials/page.tsx` —
+  the page now uses CredentialAgeWidget.
+
+### Factory pattern hard rules
+
+1. The factory chooses Postgres when DATABASE_URL
+   is set, in-memory otherwise.
+2. Postgres failures (e.g. connection refused) are
+   logged + the factory returns a degraded Postgres
+   object (operations are no-ops, returning empty
+   results) OR falls back to in-memory. The caller
+   can detect which by checking `isinstance`.
+3. The factory singleton is per-process. The
+   `reset_*_log` test helpers clear the singleton.
+4. The factory never raises. The caller can
+   always call operations on the returned object.
+
+### BroadcastChannel hard rules
+
+1. The hook is client-only (no SSR).
+2. If the browser doesn't support BroadcastChannel,
+   the hook is a no-op (the existing polling
+   mechanisms still work as a fallback).
+3. The hook doesn't include the onMessage callback
+   in the dep array; the caller is expected to pass
+   a stable callback (via useCallback or a
+   module-level function) to avoid subscription
+   thrashing.
+4. The postBroadcast helper sends a one-off
+   message without setting up a subscription.
+
+### Tests
+
+**30 new tests** in test_v58_enhancements.py:
+- RefreshLogEntry (3): equality, inequality on
+  success, inequality on non-entry
+- PostgresRefreshLog (5): record, list_recent,
+  list_for_service, list_for_user, engine init
+  failure
+- RefreshLogFactory (4): in-memory when no DB,
+  Postgres when DB set, fallback on failure,
+  singleton
+- InMemoryCallbackEventStore (3): record and get,
+  get when not recorded, clear
+- PostgresCallbackEventStore (7): record, get
+  returns event, get returns none when no row,
+  get returns none when expired, clear,
+  clear when not present, cleanup_expired
+- CallbackEventStoreFactory (3): in-memory when no
+  DB, Postgres when DB set, fallback on failure
+- Migration 0012 (1): file exists with the right
+  columns
+- React widgets (4): credential_age_widget_exists,
+  has_freshness_buckets, broadcast_channel_hook_exists,
+  credentials_page_uses_credential_age_widget
+
+**Updated v5.7 tests** to patch the source module
+(callback_event_store_postgres.EVENT_TTL_SECONDS)
+instead of the re-exported postmessage_mod
+constant.
+
+**Total: 1198 unit + 63 e2e = 1261 checks** (was
+1168 + 63 = 1231 in v5.7.0; +30 unit).
+
+**New runner: `backend/tests/run_v58_tests.py`**.
+Added to `run_all.sh`.
+
+### Architectural notes
+
+The Postgres backends use the same graceful
+degradation pattern as the v5.1.0 / v5.3.0 stores:
+operations return empty results when the connection
+is unavailable, never raise. This means the butler
+works in degraded mode (in-memory only) when the
+Postgres connection is down, and the user can see
+the issue in the audit log.
+
+The BroadcastChannel hook is intentionally minimal.
+The butler doesn't need a full pub/sub framework;
+the channels are per-feature (credentials,
+refresh-log, scheduler) and the messages are
+typed (TypeScript discriminated union). A bigger
+framework would be over-engineering.
+
+### Migration notes
+
+New migration: `20260915_0012_oauth_callback_events.py`.
+The table has a composite primary key
+(user_id, service_id) so each user-service pair
+has at most one active event. The table is small
+(events are GC'd after 60 seconds).
+
+### Next: v5.9
+
+SharedCache in multi-instance mode (Redis-backed
+fact + integration cache, so the cached values
+are shared across butler instances). A "scheduled
+deletion" UI for the credentials (auto-revoke
+credentials that are 90+ days old, configurable).
+"Credential export" for backup purposes (encrypted
+JSON the user can save to their password manager).
+
+---
+
 ## [5.7.0] - 2026-09-08 — Background scheduler + audit log UI + cross-tab callback + vault key rotation
 
 ### Big-picture
