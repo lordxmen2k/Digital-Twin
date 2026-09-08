@@ -1,5 +1,5 @@
 /**
- * OAuthRegisterFlow — v5.6.0
+ * OAuthRegisterFlow — v5.6.0, v5.7.0 update
  *
  * Multi-step OAuth registration flow. The user clicks
  * "Register" on a dynamic service (Spotify), gets
@@ -12,8 +12,11 @@
  *    URL in a new tab.
  * 2. "Waiting for callback" — the user comes back after
  *    approving on the provider's site. The widget polls
- *    /api/oauth/{service}/refresh-status (which returns
- *    the new credential's expiry).
+ *    /api/oauth/{service}/callback-completed every
+ *    500ms (v5.7.0; was 3s in v5.6.0). When the
+ *    callback tab has recorded completion, the widget
+ *    transitions to "Done" without waiting for the
+ *    3s poll.
  * 3. "Done" — the credential is active. Show the expiry
  *    and a "Refresh now" button.
  *
@@ -96,22 +99,34 @@ export function OAuthRegisterFlow({ service, onSuccess }: Props) {
   }
 
   async function pollForCompletion(expectedClientId: string) {
-    // Poll /api/oauth/{service}/refresh-status every 3s
-    // for up to 60s. If the credential appears, we're done.
-    const maxPolls = 20;
-    for (let i = 0; i < maxPolls; i++) {
+    // v5.7.0: poll /api/oauth/{service}/callback-completed
+    // every 500ms for up to 60s. This is the fast path:
+    // when the callback tab records completion, we know
+    // within 500ms instead of 3s.
+    const fastMaxPolls = 120;
+    for (let i = 0; i < fastMaxPolls; i++) {
       setPollCount(i + 1);
-      await new Promise((r) => setTimeout(r, 3000));
+      await new Promise((r) => setTimeout(r, 500));
       try {
-        await api(
-          `/api/oauth/${service.service_id}/refresh-status?user_id=default`,
+        const cb = await api<{
+          completed: boolean;
+          success: boolean;
+          error: string | null;
+        }>(
+          `/api/oauth/${service.service_id}/callback-completed?user_id=default`,
         );
-        // Got a 200 — credential is present
-        setStep("done");
-        onSuccess();
-        return;
+        if (cb.completed) {
+          if (cb.success) {
+            setStep("done");
+            onSuccess();
+            return;
+          }
+          setError(cb.error || "Provider rejected the OAuth callback");
+          setStep("error");
+          return;
+        }
       } catch {
-        // Not yet — keep polling
+        // Network error — keep polling
       }
     }
     setError("Timed out waiting for callback. Did you approve on the provider's site?");
