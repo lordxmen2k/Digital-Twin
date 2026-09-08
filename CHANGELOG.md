@@ -4,6 +4,194 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.9.0] - 2026-09-08 — Namespaced cache + credential expiry + credential export
+
+### Big-picture
+
+v5.9.0 ships three pieces of the multi-user /
+long-running install story:
+
+1. **Namespaced cache** — the v5.4.0 SharedCache is
+   global per-process. v5.9.0 wraps it with
+   per-namespace prefixes so different users /
+   features can share a Redis instance without
+   key collisions.
+2. **Credential auto-revocation** — the v5.8.0
+   CredentialAgeWidget shows credentials that are
+   getting stale. v5.9.0 turns that into a policy:
+   the user can enable auto-revocation of
+   credentials older than N days (default 90).
+   Credentials used in the last 24h are protected;
+   the user can also manually protect specific
+   credentials.
+3. **Credential export** — the user can export
+   their active OAuth credentials to an encrypted
+   JSON file (.dt-export) for backup or to import
+   into a password manager. PBKDF2-HMAC-SHA256
+   (480000 iterations, OWASP 2023) + Fernet.
+
+### What landed
+
+**4 new modules + 1 new migration + 2 new React
+components:**
+
+- `backend/app/services/namespaced_cache.py` —
+  `NamespacedCache` wraps `SharedCache` with
+  per-namespace prefixes. Factories
+  `namespaced_facts` / `namespaced_integrations` /
+  `namespaced_refresh_log`. Validates namespace
+  names (lowercase + alphanumerics + hyphens +
+  underscores, max 64 chars, must start with a
+  letter).
+- `backend/app/services/credential_expiry.py` —
+  `ExpiryPolicy` dataclass,
+  `InMemoryExpiryPolicyStore`,
+  `sweep_user_credentials` / `sweep_all_users`,
+  `protect_credential` / `unprotect_credential`.
+- `backend/app/services/credential_export.py` —
+  `export_credentials` / `import_credentials`
+  with PBKDF2 + Fernet. Format versioned
+  ("digital-twin-export-v1") for backward
+  compatibility.
+- `backend/app/api/v59_endpoints.py` — 8 HTTP
+  endpoints for the expiry policy, sweep, protect,
+  export, import, cache clear.
+- `backend/migrations/versions/20260915_0013_credential_expiry.py` —
+  `credential_expiry_policies` table + adds
+  `metadata` JSONB column to `user_credentials`.
+- `frontend/components/settings/ExpiryPolicyWidget.tsx` —
+  the auto-revocation policy widget (max age,
+  soon warning, recently-used protection).
+- `frontend/components/settings/CredentialExportWidget.tsx` —
+  the export/import widget (password input +
+  download button + file upload).
+
+**Updated modules:**
+- `frontend/app/settings/credentials/page.tsx` —
+  uses the 2 new widgets.
+
+### Namespaced cache hard rules
+
+1. Namespaces are flat strings (no nesting)
+2. A key is `namespace:original_key` (single colon
+   separator)
+3. The same NamespacedCache is safe to share across
+   threads (the underlying SharedCache is
+   thread-safe)
+4. The same backing SharedCache can be wrapped by
+   multiple NamespacedCache instances with different
+   namespaces (no cross-talk)
+5. Namespaces are validated: must start with a
+   letter, contain only lowercase alphanumerics +
+   hyphens + underscores, max 64 chars
+6. Empty namespaces are rejected
+
+### Credential expiry hard rules
+
+1. The age threshold is per-user (with a global
+   default)
+2. Credentials older than the threshold are
+   auto-revoked
+3. Auto-revocation runs as part of the v5.7.0
+   background scheduler (no new thread)
+4. Revocation failures are logged + counted; the
+   loop continues
+5. The user sees a notification when credentials
+   are about to expire (a 'soon' threshold,
+   default 7 days before auto-revocation)
+6. The user can disable auto-revocation per
+   credential (a 'protect' flag in the metadata
+   JSONB column) — these are never auto-revoked
+7. The user can configure how recently a credential
+   must be used to be protected (default: 1 day)
+
+### Credential export hard rules
+
+1. The export is Fernet-encrypted with a key derived
+   from the user's password via PBKDF2-HMAC-SHA256
+2. PBKDF2 iterations default to 480000 (OWASP 2023
+   recommendation)
+3. The salt is 16 bytes (cryptographically random)
+4. The export format is versioned (v1) so future
+   versions can be backward-compatible
+5. The export NEVER includes the master key, the
+   BUTLER_BACKUP_KEY, or any non-OAuth metadata
+6. The export includes only ACTIVE credentials
+   (revoked are excluded)
+7. The plaintext JSON never touches the disk; the
+   only persisted artifact is the encrypted file
+
+### Tests
+
+**37 new tests** in test_v59_enhancements.py:
+- NamespaceValidation (6): valid, empty, uppercase,
+  special chars, too long, starts with digit
+- NamespacedCache (6): key prefix, set with TTL,
+  delete, clear_namespace with delete_prefix,
+  clear_namespace fallback to keys, stats
+- NamespacedFactory (3): facts, integrations,
+  refresh_log
+- ExpiryPolicy (2): default disabled, set and get
+- Sweep (5): disabled policy, old credential is
+  revoked, recently used is protected, manually
+  protected is skipped, soon warning
+- Protect (4): protect, protect other user fails,
+  protect revoked fails, unprotect
+- Export (3): no credentials raises, with
+  credentials, no master key skips
+- Import (4): round-trip, wrong password, invalid
+  format, invalid JSON
+- Migration 0013 (1): file exists with the right
+  columns
+- React widgets (3): expiry policy widget,
+  credential export widget, credentials page uses
+  both
+
+**Total: 1235 unit + 63 e2e = 1298 checks** (was
+1198 + 63 = 1261 in v5.8.0; +37 unit).
+
+**New runner: `backend/tests/run_v59_tests.py`**.
+Added to `run_all.sh`.
+
+### Architectural notes
+
+The NamespacedCache is a thin wrapper over the
+v5.4.0 SharedCache. It doesn't add new storage
+or new connection management — just key prefixing.
+For Redis, this is a tiny memory overhead per
+key but allows safe multi-tenant usage.
+
+The credential expiry sweep is designed to be
+called from the v5.7.0 background scheduler (no
+new thread). The HTTP endpoint
+`POST /api/credentials/sweep-expiry` is the
+schedulable call.
+
+The credential export is intentionally minimal —
+no metadata, no audit trail, just the bare
+envelope needed to restore OAuth tokens. The user
+can store the .dt-export file in their password
+manager or on an encrypted USB drive.
+
+### Migration notes
+
+New migration: `20260915_0013_credential_expiry.py`.
+Adds `credential_expiry_policies` table + a
+`metadata` JSONB column to `user_credentials`.
+Both are additive.
+
+### Next: v6.0
+
+Multi-user onboarding. A sign-up flow (email +
+password), a sign-in flow (returns a JWT), a
+"users" table, per-user profile settings, and a
+share mode ("open to friends/family" — a friend
+gets a limited-scope view of the butler without
+needing to install anything). v6.0 is the
+"open the butler up to others" release.
+
+---
+
 ## [5.8.0] - 2026-09-08 — Postgres audit log + Postgres callback store + credential age UI + cross-tab sync
 
 ### Big-picture
