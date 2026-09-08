@@ -279,12 +279,20 @@ def _build_archive(
     pg_dump_version: str,
     butler_version: str,
     note: str = "",
+    key_source: str = "env",
+    user_id: str = "default",
 ) -> bytes:
     """Build the encrypted archive envelope. The envelope
-    is JSON: { format, version, metadata, encrypted_blob }.
+    is JSON: { format, version, metadata, encrypted_blob,
+    key_source, user_id }.
 
     The encrypted_blob is the gzipped pg_dump output
     encrypted with Fernet.
+
+    v5.5.0: the envelope records which key was used
+    (key_source) and which user owns the key (user_id).
+    This is how the restore knows where to fetch the
+    decryption key from.
 
     Why gzip + Fernet (not just one):
     - gzip reduces the size of repetitive SQL output
@@ -294,10 +302,8 @@ def _build_archive(
       envelope, and see what's inside.
     """
     compressed = gzip.compress(plaintext, compresslevel=6)
-    encrypted = _encrypt_with_fernet(
-        compressed,
-        _get_encryption_key(),
-    )
+    encryption_key, actual_key_source = _get_encryption_key_with_source(user_id)
+    encrypted = _encrypt_with_fernet(compressed, encryption_key)
     metadata = {
         "archive_id": archive_id,
         "created_at": time.time(),
@@ -315,32 +321,46 @@ def _build_archive(
         "version": ARCHIVE_FORMAT_VERSION,
         "metadata": metadata,
         "encrypted_blob": encrypted.hex(),
+        "key_source": actual_key_source,
+        "user_id": user_id,
     }
     return json.dumps(envelope, indent=2).encode("utf-8")
 
 
-def _get_encryption_key() -> str:
-    """Read the backup encryption key from the environment.
+def _get_encryption_key(user_id: str = "default") -> str:
+    """Read the backup encryption key.
 
-    The key is a Fernet key (44 chars base64url). The user
-    is expected to set BUTLER_BACKUP_KEY once and store
-    it somewhere safe (1Password, keychain, etc.). If
-    BUTLER_BACKUP_KEY is not set, fall back to the
-    credentials vault's master key (since the user has
-    already configured that).
+    v5.5.0: tries BUTLER_BACKUP_KEY first (the v5.3.1
+    behavior), then falls back to the credentials vault
+    master key for the given user_id. The vault-key
+    fallback lets single-user installs skip the
+    BUTLER_BACKUP_KEY setup if the credentials vault is
+    already configured.
 
-    Also calls load_dotenv() so the CLI works without
-    going through the Settings class. The Settings class
-    in app.core.config already loads .env for its own
-    fields and re-exports the key to os.environ on
-    startup; this is the belt-and-suspenders for the CLI.
+    For multi-user installs, the caller should pass the
+    target user_id to pick the right key.
     """
     _ensure_dotenv_loaded()
-    return os.environ.get(
-        "BUTLER_BACKUP_KEY",
-        # Fallback: derive from the user's vault master key
-        os.environ.get("BUTLER_MASTER_KEY", ""),
+    from app.services.backup_vault_key import (
+        get_backup_encryption_key,
+        BackupVaultKeyNotFoundError,
     )
+    try:
+        key, _source = get_backup_encryption_key(user_id)
+        return key
+    except BackupVaultKeyNotFoundError:
+        return ""
+
+
+def _get_encryption_key_with_source(
+    user_id: str = "default",
+) -> tuple[str, str]:
+    """Same as _get_encryption_key but returns the
+    (key, key_source) tuple so the caller can record
+    which key was used (for the backup envelope)."""
+    _ensure_dotenv_loaded()
+    from app.services.backup_vault_key import get_backup_encryption_key
+    return get_backup_encryption_key(user_id)
 
 
 _dotenv_loaded = False
@@ -393,13 +413,15 @@ def backup(
         "user_stated_facts",
     ),
     note: str = "",
+    user_id: str = "default",
 ) -> BackupMetadata:
     """Run a backup. Returns the metadata for the new
     archive.
 
     Steps:
     1. Verify pg_dump is available
-    2. Verify encryption key is set
+    2. Verify encryption key is set (BUTLER_BACKUP_KEY or
+       credentials vault master key)
     3. Run pg_dump to a temp file
     4. Compress + encrypt the dump
     5. Wrap in the envelope JSON
@@ -407,15 +429,21 @@ def backup(
     7. Update the manifest (index of all archives)
     8. Apply retention policy (prune old archives)
     """
-    encryption_key = _get_encryption_key()
+    encryption_key = _get_encryption_key(user_id)
     if not encryption_key:
-        raise BackupError(
-            "BUTLER_BACKUP_KEY is not set. Set it before running "
-            "a backup. Generate one with: "
-            "python3 -c 'from cryptography.fernet import Fernet; "
-            "print(Fernet.generate_key().decode())'",
-            kind="missing_key",
+        from app.services.backup_vault_key import (
+            BackupVaultKeyNotFoundError,
+            get_backup_encryption_key,
         )
+        try:
+            get_backup_encryption_key(user_id)
+        except BackupVaultKeyNotFoundError as e:
+            raise BackupError(
+                f"{e}. Set BUTLER_BACKUP_KEY in backend/.env, or "
+                f"configure the credentials vault master key (it "
+                f"auto-generates on first use).",
+                kind="missing_key",
+            )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_id = secrets.token_urlsafe(16)
@@ -434,7 +462,7 @@ def backup(
     finally:
         plaintext_path.unlink(missing_ok=True)
 
-    # Step 4-6: build archive
+    # Step 4-6: build archive (records which key was used)
     pg_version = _pg_dump_version()
     archive = _build_archive(
         archive_id=archive_id,
@@ -444,6 +472,7 @@ def backup(
         pg_dump_version=pg_version,
         butler_version=butler_version,
         note=note,
+        user_id=user_id,
     )
     archive_path.write_bytes(archive)
 
@@ -462,8 +491,8 @@ def backup(
     )
     _update_manifest(output_dir, metadata)
 
-    # Step 8: apply retention
-    prune_old_backups(output_dir, retention=DEFAULT_RETENTION)
+    # Step 8: apply retention (per-user override if set)
+    prune_old_backups(output_dir, user_id=user_id)
 
     return metadata
 
@@ -547,6 +576,7 @@ def restore(
     target_database_url: str,
     confirm: bool = False,
     dry_run: bool = False,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Restore from an archive. Returns a summary dict.
 
@@ -558,10 +588,12 @@ def restore(
         dry_run: if True, just validate the archive and
             return what would be restored, without touching
             the target database
+        user_id: the user_id to use for key lookup. If
+            None, falls back to "default".
 
     Returns a dict with: { archive_id, tables, plaintext_size,
-    action } where action is 'restored', 'dry_run', or
-    'validated_only'.
+    action, key_source } where action is 'restored',
+    'dry_run', or 'validated_only'.
     """
     if not archive_path.exists():
         raise BackupNotFoundError(str(archive_path))
@@ -569,10 +601,21 @@ def restore(
     envelope = _read_archive(archive_path)
     metadata = envelope["metadata"]
     encrypted_blob = bytes.fromhex(envelope["encrypted_blob"])
-
-    # Decrypt
+    # v5.5.0: the envelope records which key to use
+    key_source = envelope.get("key_source", "env")
+    envelope_user_id = envelope.get("user_id", user_id or "default")
+    # Decrypt with the right key
+    if user_id is None:
+        user_id = envelope_user_id
+    encryption_key = _get_encryption_key(user_id)
+    if not encryption_key:
+        raise BackupError(
+            f"Cannot restore: no key available for user_id={user_id!r}. "
+            f"key_source in envelope was {key_source!r}.",
+            kind="missing_key",
+        )
     plaintext_compressed = _decrypt_with_fernet(
-        encrypted_blob, _get_encryption_key()
+        encrypted_blob, encryption_key
     )
     # Decompress
     try:
@@ -585,6 +628,8 @@ def restore(
         "tables": metadata["tables"],
         "plaintext_size": len(plaintext_sql),
         "action": "validated_only",
+        "key_source": key_source,
+        "user_id": user_id,
     }
 
     if dry_run:
