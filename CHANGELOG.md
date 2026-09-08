@@ -4,6 +4,173 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [5.3.0] - 2026-09-08 — Backups, restore, caching, OAuth state persistence
+
+### Big-picture
+
+v5.3.0 closes the durability + performance gap on the
+Postgres install path. Three things shipped:
+
+1. **Backup / restore** — the butler can now back up its
+   own Postgres data to Fernet-encrypted archives, with
+   a retention policy (7 daily + 4 weekly + 3 monthly).
+   Restore is dry-run-by-default; the user must pass
+   `--yes-i-mean-it` (CLI) or `confirm=true` (HTTP) to
+   actually run.
+
+2. **Caching** — read-through cache for the fact store
+   (graceful degradation when Postgres is down) and a
+   per-service freshness cache for the integration
+   skills (Spotify is slow-changing, Notion is fast).
+
+3. **Postgres-backed OAuth state** — the v5.2.0 OAuth
+   state store was in-memory. v5.3.0 ships a Postgres
+   version that survives restarts. Same factory pattern
+   as the v5.1.0 credential + fact stores.
+
+### What landed
+
+**4 new modules:**
+- `backend/app/services/backup.py` — backup, restore,
+  status, retention, errors. Uses `pg_dump` to dump
+  the butler's tables, gzips, Fernet-encrypts, and
+  wraps the result in a self-describing JSON envelope.
+- `backend/app/services/oauth_state_postgres.py` —
+  Postgres implementation of the OAuthStateStore
+  Protocol. Atomic get-and-delete via SELECT ... FOR
+  UPDATE. Survives restarts.
+- `backend/app/services/cached_fact_store.py` — wraps
+  a FactStore with a process-local LRU cache (default
+  1000 entries, 5-minute TTL). Write-through on save,
+  read-through on get/list. Graceful degradation when
+  the inner store fails (returns from cache as a
+  last resort).
+- `backend/app/services/integration_cache.py` —
+  per-user, per-service, per-query cache with
+  per-service freshness windows (Spotify 30 min, Strava
+  1 hr, Notion 5 min, Todoist 5 min, Pocket 1 hr).
+
+**1 new migration:**
+- `backend/migrations/versions/20260915_0009_oauth_state.py`
+  — `oauth_state` table (state_token PK, user_id UUID
+  indexed, service_id, code_verifier, redirect_after,
+  created_at timestamptz indexed).
+
+**Updated modules:**
+- `backend/app/services/oauth_flow.py` — factory now
+  returns PostgresOAuthStateStore when DATABASE_URL is
+  set, in-memory otherwise. Same pattern as the v5.1.0
+  factories.
+
+**1 new CLI:**
+- `backend/cli/backup.py` — `butler-backup backup`,
+  `status`, `list`, `restore <id> [--yes-i-mean-it]`,
+  `prune`. Wire to cron for daily backups.
+
+**1 new HTTP API:**
+- `backend/app/api/backup.py` — `POST /api/backup`,
+  `GET /api/backup/status`, `GET /api/backup/list`,
+  `POST /api/backup/restore`, `POST /api/backup/prune`.
+
+### Hard rules for backups
+
+1. Backups are ALWAYS encrypted with Fernet (leaked
+   archive is not plaintext PII)
+2. Encryption key is `BUTLER_BACKUP_KEY` (or
+   `BUTLER_MASTER_KEY` as fallback)
+3. `pg_dump` is run with `--no-owner --no-privileges
+   --no-acl` so restores on a different machine work
+4. Restore is dry-run-by-default; requires confirm=True
+5. The backup archive is JSON-wrapped with a format
+   version (`5.3.0`) so we can evolve the format
+6. The retention policy is configurable; default
+   7 daily + 4 weekly + 3 monthly = 14 archives
+7. The encryption key is the user's responsibility to
+   back up separately (we recommend a password manager
+   or hardware key)
+
+### Tests
+
+**65 new tests** (30 backup + 10 pg_oauth_state +
+25 caches):
+- `backend/tests/test_backup.py` (30 tests) — tool
+  detection, URL parsing, Fernet round-trip, archive
+  envelope validation (bad JSON / wrong format /
+  wrong version / missing fields), manifest add +
+  ordering, retention policy (keeps recent within
+  daily, prunes past 30 days), status computation
+  (empty + with archives), 5 backup error classes,
+  behavior when pg_dump is missing or key is unset
+- `backend/tests/test_pg_oauth_state.py` (10 tests) —
+  factory routing (in-memory when no DATABASE_URL,
+  Postgres when set, force_inmemory override),
+  Protocol conformance for both stores, import
+  safety, ORM column alignment with migration 0009
+  (state_token is PK, all 6 columns present),
+  OAuthState expiry behavior
+- `backend/tests/test_caches.py` (25 tests) —
+  CachedFactStore (read-through, write-through, TTL,
+  LRU eviction, graceful degradation when inner
+  fails on get, list cache invalidation, delete
+  invalidation, namespace filter not cached, cache
+  stats, clear); IntegrationCache (set/get, miss,
+  per-query cache entries, query normalization,
+  per-service freshness windows, freshness expiry,
+  LRU, invalidate by user, invalidate by service,
+  stats, age seconds, factory returns singleton,
+  factory data persists across calls)
+
+**Total: 971 unit + 63 e2e = 1034 checks** (was 906 +
+63 = 969 in v5.2.0; +65 unit).
+
+**New runner: `backend/tests/run_v53_tests.py`**. Added
+to `run_all.sh`.
+
+### Architectural notes
+
+The backup is intentionally a thin wrapper over
+`pg_dump` + `psql`. We're not reimplementing Postgres
+dumps — that's a 30-year-old battle-tested tool. We add
+3 things on top:
+
+1. **Encryption at rest** — pg_dump produces plaintext
+   SQL; we encrypt it before it touches disk
+2. **Envelope** — the archive is self-describing
+   JSON, not a bare .sql file
+3. **Retention** — old archives are pruned on every
+   backup, not on a separate cron job
+
+The PostgresOAuthStateStore uses `SELECT ... FOR UPDATE`
+to make the get-and-delete atomic. Without it, a
+malicious user could send two callbacks with the same
+state token and double-spend the OAuth flow. With it,
+the second callback waits for the first to commit,
+then finds no state and returns 400.
+
+The cached fact store + integration cache are both
+process-local (not shared across instances). For
+multi-instance installs, the cache is a
+single-instance optimization; v5.4+ may add a
+Redis-backed shared cache.
+
+### Migration notes
+
+New migration: `20260915_0009_oauth_state.py`. The
+table is small (state tokens are short-lived) and
+indexed on user_id + created_at for fast cleanup.
+
+### Next: v5.4
+
+Multi-instance shared cache (Redis) for the fact store
++ integration cache. First-party OAuth client
+registration (register the butler as an OAuth app in
+the user's name — eliminates the need for the user to
+manually create a Spotify/Strava/Pocket app). Settings
+page widget for backup status. Per-user retention
+policy (heavy users can keep more backups).
+
+---
+
 ## [5.2.0] - 2026-09-08 — OAuth dance + LLM-based fact detector
 
 ### Big-picture
