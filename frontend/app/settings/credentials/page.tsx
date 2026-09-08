@@ -29,6 +29,8 @@ import { api, apiDelete, ApiError } from "../../api-client";
 import { BackupWidget } from "../../../components/settings/BackupWidget";
 import { CacheWidget } from "../../../components/settings/CacheWidget";
 import { CredentialAgeWidget } from "../../../components/settings/CredentialAgeWidget";
+import { CredentialExportWidget } from "../../../components/settings/CredentialExportWidget";
+import { ExpiryPolicyWidget } from "../../../components/settings/ExpiryPolicyWidget";
 import { OAuthClientsWidget } from "../../../components/settings/OAuthClientsWidget";
 import { RefreshLogWidget } from "../../../components/settings/RefreshLogWidget";
 import { RetentionWidget } from "../../../components/settings/RetentionWidget";
@@ -282,6 +284,8 @@ export default function CredentialsPage() {
         <CredentialAgeWidget />
         <RefreshLogWidget />
         <SchedulerAndVaultWidget />
+        <ExpiryPolicyWidget />
+        <CredentialExportWidget />
         <CacheWidget />
         <RetentionWidget />
       </div>
