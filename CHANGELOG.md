@@ -4,6 +4,173 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
+
+### Big-picture
+
+v6.0 is the "open the butler up to others" release.
+The butler is no longer just for the primary user —
+they can now share it with friends and family.
+
+1. **Share mode** — the primary user can create
+   share links that grant limited access to their
+   butler to others. Three types:
+   - read-only: see facts + journal entries
+   - interact: chat with the twin
+   - full: separate account on the butler
+
+2. **Per-user dashboard** — a summary of the user's
+   butler: active credentials, facts count, voice
+   mirror status, uptime, next refresh time.
+
+3. **User list** — `GET /api/users` returns the
+   known users (single-user installs: just the
+   default user; multi-user: the actual users).
+
+The butler is now genuinely multi-user-capable,
+not just multi-instance (which v5.x already was).
+
+### What landed
+
+**2 new modules + 1 new migration + 2 new React
+components:**
+
+- `backend/app/services/share_mode.py` —
+  `ShareType` enum (READ_ONLY / INTERACT / FULL),
+  `Share` dataclass, `InMemoryShareStore`,
+  permissions helpers
+  (`can_read_facts` / `can_chat_with_twin` /
+  `can_modify_facts` / `can_see_oauth_credentials`).
+- `backend/app/services/user_dashboard.py` —
+  `DashboardSummary` dataclass, `get_dashboard()`
+  function (per-user, never cross-user, never
+  exposes OAuth tokens).
+- `backend/migrations/versions/20260915_0014_shares.py` —
+  `shares` table (share_id, owner_user_id,
+  share_type, shared_with_email, label,
+  created_at, expires_at, revoked_at,
+  access_count, last_accessed_at) + 2 indexes.
+- `frontend/components/settings/ShareModeWidget.tsx` —
+  the share mode settings widget. Shows all shares
+  with their type, label, access count, and
+  expiry. Create + revoke flows inline.
+- `frontend/components/DashboardWidget.tsx` —
+  the per-user dashboard widget. Shows active
+  credentials, soon-expiring, facts count,
+  conversations, voice mirror, uptime, next
+  refresh.
+
+**Updated HTTP API (in `app/api/v60_endpoints.py`):**
+- `GET /api/dashboard`
+- `GET /api/users`
+- `GET /api/shares?owner_user_id=...`
+- `POST /api/shares` — create a share
+- `GET /api/shares/{share_id}`
+- `DELETE /api/shares/{share_id}?owner_user_id=...`
+- `POST /api/shares/{share_id}/access` — record an
+  access (used by the friend-facing endpoint)
+
+### Share mode hard rules
+
+1. Share IDs are 32+ chars of url-safe base64
+   (~192 bits of entropy)
+2. The owner can revoke a share at any time
+3. Revoked shares are rejected on access (410)
+4. Expired shares are rejected on access (410)
+5. Each access increments the access_count
+6. The friend doesn't need to create an account
+   (they get a session bound to the share, not
+   to a user)
+7. Nobody but the owner can see OAuth credentials
+   (the `can_see_oauth_credentials` permission is
+   False for all 3 share types)
+8. The friend can chat with the twin only for
+   'interact' and 'full' shares (not 'read-only')
+9. Only 'full' shares can modify facts
+
+### Dashboard hard rules
+
+1. The dashboard is per-user (no cross-user reads)
+2. The dashboard never exposes OAuth tokens (only
+   metadata: service_id, last_used_at, etc.)
+3. The dashboard never exposes private facts (only
+   the count)
+4. The dashboard includes the "next credential
+   refresh" time (the soonest of any credential's
+   expiry)
+
+### Tests
+
+**27 new tests** in test_v60_enhancements.py:
+- ShareType (2): three types, invalid type raises
+- Share (4): is_active (not revoked, not expired,
+  revoked, expired), as_dict
+- InMemoryShareStore (12): create, create with
+  email and expiry, create with invalid expiry,
+  get existing, get nonexistent, list for owner,
+  revoke, revoke other owner fails, revoke twice,
+  access increments count, access revoked raises,
+  access expired raises, access nonexistent raises
+- Permissions (4): read_facts all types,
+  chat only interact and full, modify_facts only
+  full, see_oauth_credentials never
+- Dashboard (1): builds a summary for the default
+  user
+- Migration 0014 (1): file exists with the right
+  columns
+- React widgets (2): share mode widget, dashboard
+  widget
+
+**Total: 1262 unit + 63 e2e = 1325 checks** (was
+1235 + 63 = 1298 in v5.9.0; +27 unit).
+
+**New runner: `backend/tests/run_v60_tests.py`**.
+Added to `run_all.sh`.
+
+### Architectural notes
+
+The share mode is designed to be privacy-first:
+the friend can see what the owner chooses to share
+(facts, journal entries, or the twin itself), but
+NEVER the OAuth credentials or the user's private
+data. The 'read-only' share is the safest default
+— it lets the friend see what the butler has
+learned about the owner without letting them do
+anything.
+
+The dashboard is intentionally a summary, not a
+full report. The user can drill down into each
+section (CredentialsWidget, FactsWidget, etc.) to
+see the details. The dashboard is the at-a-glance
+view.
+
+The user list (`GET /api/users`) is the start of
+the multi-user story. v6.0 ships a single primary
+user with optional shares. v6.1+ will add proper
+user accounts (the User model already exists; v6.1
+just exposes it through the API).
+
+### Migration notes
+
+New migration: `20260915_0014_shares.py`. The
+shares table is append-only (no updates) except
+for the revoked_at + access_count fields. Indexes
+on owner_user_id (for the user's own list) and
+expires_at (for cleanup).
+
+### Next: v6.1
+
+User accounts exposed via API. The v4.7.0 / v5.0
+User model is ready; v6.1 exposes it through
+sign-up + sign-in flows, a profile page, and
+per-user isolation. The "share mode" becomes
+"friend accounts" (the friend can have their own
+profile + their own facts + their own OAuth
+credentials, but with the primary user as a
+"guardian" who can see + revoke everything).
+
+---
+
 ## [5.9.0] - 2026-09-08 — Namespaced cache + credential expiry + credential export
 
 ### Big-picture
