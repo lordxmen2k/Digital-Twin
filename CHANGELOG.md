@@ -4,6 +4,20 @@ All notable changes to the Digital Twin project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **`app/core/config.py:get_settings` UnboundLocalError on fresh install.**
+  Hoisted `import os` from inside the `if s.butler_backup_key:` branch
+  to module scope. The conditional import made `os` an implicit local
+  for the whole function, so the unconditional `os.environ.setdefault`
+  below raised `UnboundLocalError` when `BUTLER_BACKUP_KEY` was empty
+  (the default during `setup_dev.sh`, before the user edits `backend/.env`).
+  This blocked both FastAPI startup (`init_db`) and `alembic upgrade head`
+  on every clean checkout.
+  Regression test: `backend/tests/test_config_import_bug.py`.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
