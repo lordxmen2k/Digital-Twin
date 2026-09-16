@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables."""
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -157,7 +158,6 @@ def get_settings() -> Settings:
     if s.butler_backup_key:
         # Re-export to os.environ so the backup module's
         # simpler os.environ.get path picks them up
-        import os
         os.environ["BUTLER_BACKUP_KEY"] = s.butler_backup_key
     os.environ.setdefault(
         "BUTLER_BACKUP_DIR", str(s.butler_backup_dir)
