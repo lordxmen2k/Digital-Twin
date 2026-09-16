@@ -11,12 +11,16 @@
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-// Retry config: 2 attempts (1 retry) with 500ms backoff. Tuned to absorb
-// the typical Next.js hot-reload window without making real outages feel
-// slow. If we needed to be smarter, we could detect "is the dev server
-// currently rebuilding" via the websocket, but this is enough.
-const RETRY_DELAY_MS = 500;
-const MAX_ATTEMPTS = 2;
+// Retry config: 3 attempts (2 retries) with exponential backoff.
+// Tuned to absorb the typical Next.js dev-server busy windows:
+//   - Fast Refresh hot-reload: ~100-300ms
+//   - Route first-compile (new page): ~500-1500ms
+//   - Module-level rebuild after dependency install: ~1-3s
+// Total worst-case wait: ~5 seconds before giving up. Real outages
+// (server actually down) still surface quickly because each attempt
+// fails immediately if the connection is refused.
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAYS_MS = [800, 2000];  // delays between attempts 1->2 and 2->3
 
 export class ApiError extends Error {
   status: number;
@@ -112,8 +116,10 @@ async function fetchWithRetry(
         throw e;
       }
       if (attemptNum < MAX_ATTEMPTS) {
-        // Wait then retry. This absorbs Next.js dev hot-reload blips.
-        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+        // Wait with exponential backoff. This absorbs Next.js dev-server
+        // busy windows (hot-reload, route first-compile, dep rebuild).
+        const delay = RETRY_DELAYS_MS[attemptNum - 1] ?? 2000;
+        await new Promise((r) => setTimeout(r, delay));
         continue;
       }
     }

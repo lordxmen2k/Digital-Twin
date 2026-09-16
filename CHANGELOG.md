@@ -109,11 +109,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   when it hot-reloads (Fast Refresh). Any request in that window
   comes back as `ERR_FAILED`, which the browser misleadingly reports
   as a CORS error because there was no response to verify headers on.
-  Added a 2-attempt retry with 500ms backoff on network failures
-  (TypeError from `fetch()` — Chrome, Edge, Firefox, Safari all throw
-  TypeError on network/CORS/abort). Retries only on network failures,
-  never on real HTTP error responses (those are deterministic and the
-  user needs to see them). Also replaced the
+  Added a 3-attempt retry with exponential backoff (800ms, 2000ms)
+  on network failures (TypeError from `fetch()` — Chrome, Edge,
+  Firefox, Safari all throw TypeError on network/CORS/abort). Total
+  worst-case wait ~5 seconds covers Fast Refresh (100-300ms), route
+  first-compile (500-1500ms), and module rebuild after dependency
+  install (1-3s). Retries only on network failures, never on real
+  HTTP error responses (those are deterministic and the user needs
+  to see them). Also replaced the
   "Couldn't reach the server. Is it running on port 8000?" message —
   which blamed CORS specifically when the truth was just
   "we couldn't complete the request" — with
