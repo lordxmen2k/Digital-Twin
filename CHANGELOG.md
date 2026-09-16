@@ -18,6 +18,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   on every clean checkout.
   Regression test: `backend/tests/test_config_import_bug.py`.
 
+- **`backend/requirements.txt: psycopg → psycopg[binary]`.**
+  Pinned `psycopg==3.2.3` without the `[binary]` extra requires a C
+  compiler and libpq on the host system. On Windows (MINGW64 / MSYS /
+  Git Bash) the wheel resolver silently skipped the source build, the
+  runtime import died with `ImportError: no pq wrapper available`, and
+  Alembic `env.py` crashed before any migration could run. Pinning
+  `psycopg[binary]==3.2.3` installs the precompiled `psycopg-binary`
+  wheel (libpq included) so setup works out of the box on Windows +
+  macOS + Linux without a compiler. Verified by running `pip install
+  --only-binary :all:` in a fresh Python 3.13 venv and exercising the
+  same import chain Alembic env.py uses.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
