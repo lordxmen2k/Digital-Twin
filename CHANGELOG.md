@@ -165,6 +165,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (existing conversations get an empty transcript — no backfill;
   we don't have the data anymore).
 
+- **Schema drift: 3 more missing columns on `turns`
+  (user_id, user_audio_was_voice, twin_audio_duration_s).** Same
+  pattern — Turn model gained columns that no migration ever
+  added. Result: the SELECT that runs after a conversation is
+  looked up (to fetch recent turns for context) raised
+  `UndefinedColumnError: column turns.user_id does not exist`.
+  Added migration `20260916_0004_add_missing_turn_columns.py`
+  that ALTER TABLE adds all 3. `user_id` is NULLABLE (historical
+  turns may predate the column), `user_audio_was_voice` is
+  NOT NULL DEFAULT TRUE (existing rows had voice messages by
+  default), `twin_audio_duration_s` is NULLABLE (text-only turns
+  have no audio). Also adds `ix_turns_user_id` index since
+  `user_id` is a hot lookup column.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
