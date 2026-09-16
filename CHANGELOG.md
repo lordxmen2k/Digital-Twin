@@ -138,6 +138,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   matches the DB. New twin rows still set the value via the
   onboarding code path — only pre-existing rows can be NULL.
 
+- **Schema drift: 5 more missing columns on `twins`
+  (voice_profiles, persona_prompt, learning_signals,
+  total_conversations, avg_user_rating).** Same class of bug as
+  the `default_voice_name` fix above — the model defines these
+  columns but no migration ever added them to the actual table.
+  After the `default_voice_name` fix unblocked the INSERT, the
+  next missing column (`voice_profiles`) immediately surfaced
+  with the same `UndefinedColumnError`. Added migration
+  `20260916_0002_add_missing_twin_columns.py` that ALTER TABLE adds
+  all 5 in one shot, with NOT NULL + sensible defaults (where
+  appropriate) so existing rows aren't broken. `avg_user_rating`
+  is added as NULLABLE because no rating can exist until the user
+  has rated at least once. All 5 use `IF NOT EXISTS` so the
+  migration is idempotent.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
