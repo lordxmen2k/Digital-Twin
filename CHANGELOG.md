@@ -30,6 +30,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   --only-binary :all:` in a fresh Python 3.13 venv and exercising the
   same import chain Alembic env.py uses.
 
+- **Alembic migration chain: rename revisions of 0012/0013/0014 from
+  short-form to timestamp-form to match the rest of the chain.**
+  Migrations `20260915_0012_oauth_callback_events.py`,
+  `20260915_0013_credential_expiry.py`, and `20260915_0014_shares.py`
+  declared their `revision` / `down_revision` as the short-form
+  (`"0012_oauth_callback_events"`, `"0013_credential_expiry"`,
+  `"0014_shares"`) while every other migration in the chain uses the
+  `YYYYMMDD_NNNN` timestamp format. Alembic looked up
+  `down_revision = "0011_oauth_refresh_log"` against the actual
+  `revision = "20260915_0011"` of 0011, raised `KeyError: '0011_oauth_refresh_log'`,
+  and `alembic upgrade head` died after connecting to Postgres. Fixed
+  by renaming all three `revision` / `down_revision` variables to
+  `20260915_0012` / `20260915_0013` / `20260915_0014` so the chain
+  is one continuous sequence. Filenames were already timestamp-form
+  and were left as-is. Safe for fresh installs (no `alembic_version`
+  row on any DB touched by this repo). Verified by `alembic history`
+  (linear, single head at `20260915_0014`) and `alembic upgrade head
+  --sql` rendering all 14 transitions cleanly.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture

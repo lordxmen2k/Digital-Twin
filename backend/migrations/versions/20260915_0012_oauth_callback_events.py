@@ -16,8 +16,8 @@ from alembic import op
 
 
 # revision identifiers, used by Alembic.
-revision = "0012_oauth_callback_events"
-down_revision = "0011_oauth_refresh_log"
+revision = "20260915_0012"
+down_revision = "20260915_0011"
 branch_labels = None
 depends_on = None
 

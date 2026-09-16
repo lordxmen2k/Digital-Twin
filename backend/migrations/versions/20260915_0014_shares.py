@@ -21,8 +21,8 @@ from alembic import op
 
 
 # revision identifiers, used by Alembic.
-revision = "0014_shares"
-down_revision = "0013_credential_expiry"
+revision = "20260915_0014"
+down_revision = "20260915_0013"
 branch_labels = None
 depends_on = None
 
