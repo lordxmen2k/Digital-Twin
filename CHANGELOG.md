@@ -49,6 +49,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (linear, single head at `20260915_0014`) and `alembic upgrade head
   --sql` rendering all 14 transitions cleanly.
 
+- **API routers: complete the `get_current_user_*` rename that was
+  started but never finished in two files.** `app/api/look.py` and
+  `app/api/video.py` still imported `get_current_user_with_twin` from
+  `app.core.auth_deps`, but the auth module exports it as
+  `get_current_user_from_access_token`. Uvicorn crashed on startup
+  with `ImportError: cannot import name 'get_current_user_with_twin'`
+  before any route could register. Renamed all 12 references (5 in
+  look.py, 7 in video.py) to the name that actually exists. The
+  function is functionally identical (already eager-loads `user.twin`),
+  so this is a pure rename — no behavior change.
+
+- **`app/api/video.py` import drift: `DEFAULT_NARRATION_TARGET_CHARS`
+  → `NARRATION_TARGET_CHARS`.** The video service defines
+  `NARRATION_TARGET_CHARS` but the router was importing it under its
+  old name (the `DEFAULT_` prefix was dropped during a previous
+  refactor). The constant was never used inside the router body, so
+  this is a single-line import fix.
+
+- **`app/api/refusals.py` import path: `app.compliance.refusals` →
+  `compliance.refusals`.** The compliance library lives at
+  `backend/compliance/` (a sibling of `app/`, intentionally so other
+  projects can reuse it as a standalone package). The refusals router
+  was importing it as if it were inside the app package. Fixed the
+  one import site; verified `from app.main import create_app` runs
+  end-to-end with all 25 routes registered.
+
+- **`app/bot/bot.py`: five Telegram command handlers were orphaned
+  inside `run_bot()` instead of inside the `TelegramBot` class.**
+  `_cmd_tasks`, `_cmd_flows`, `_cmd_goals`, `_cmd_skill_proposals`,
+  and `_cmd_morning_brief` were indented at the same level as the
+  body of `run_bot()` (4 spaces) instead of being at class scope,
+  so Python parsed them as local async functions inside `run_bot()`.
+  When `_register_handlers` ran, `self._cmd_tasks` (and the other
+  four) didn't exist on the class — the bot crashed at startup
+  with `'TelegramBot' object has no attribute '_cmd_tasks'`. Moved
+  the entire v4.2.0 command-handler block to the end of the class
+  body. No behavior change (same bodies, same indentation level);
+  the bot now boots and registers all 21 handlers cleanly.
+
+- **`app/services/skill_loader.py: sync_to_db` was sync but used an
+  async session factory.** `sync_to_db` (despite its legacy name)
+  was declared `def` and used `with db_session_factory() as session:`
+  but `AsyncSessionLocal` returns an `AsyncSession`, which only
+  supports `async with`. The startup hook `app/main.py:51` called
+  it without `await` and the function raised
+  `'AsyncSession' object does not support the context manager protocol`.
+  Converted to `async def sync_to_db(...)`, switched `with` →
+  `async with`, `session.get(...)` → `await session.get(...)`,
+  `session.commit()` → `await session.commit()`. Updated the only
+  caller (`app/main.py`) to `await sync_to_db(...)`. The legacy
+  name is kept (instead of renaming to `async_sync_to_db`) so any
+  future callers + the existing one-line call site stay readable
+  about what's happening.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture

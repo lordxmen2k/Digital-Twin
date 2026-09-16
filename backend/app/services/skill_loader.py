@@ -158,7 +158,7 @@ def load_all(skills_dir: Path | None = None) -> list[SkillSpec]:
     return loaded
 
 
-def sync_to_db(specs: list[SkillSpec], db_session_factory) -> int:
+async def sync_to_db(specs: list[SkillSpec], db_session_factory) -> int:
     """Sync loaded specs to the `skills` DB table. Idempotent: updates
     existing rows, inserts new ones, leaves orphaned skills alone
     (deleting a skill row would orphan skill_invocations).
@@ -168,15 +168,24 @@ def sync_to_db(specs: list[SkillSpec], db_session_factory) -> int:
     Note: in v4.1.0 this is called once at startup, after load_all().
     The DB session factory is passed in (not imported) so tests can
     use a SQLite in-memory session if they want.
+
+    NOTE: Despite the legacy name, this is an async function. It was
+    originally a sync function called with the sync `with` statement,
+    but the factory passed in (`AsyncSessionLocal`) is an async
+    sessionmaker — SQLAlchemy AsyncSession only supports `async with`.
+    Calling this with `with ... as session` raised
+    `'AsyncSession' object does not support the context manager protocol`.
+    The legacy name is kept so existing callers/tests still find it; the
+    body is fully async and must be awaited.
     """
     from app.db.models import Skill  # local import: avoid cycle
 
     if not specs:
         return 0
     n = 0
-    with db_session_factory() as session:
+    async with db_session_factory() as session:
         for spec in specs:
-            row = session.get(Skill, spec.id)
+            row = await session.get(Skill, spec.id)
             if row is None:
                 row = Skill(
                     id=spec.id,
@@ -203,5 +212,5 @@ def sync_to_db(specs: list[SkillSpec], db_session_factory) -> int:
                 row.skill_md_path = spec.md_path
                 row.skill_body = spec.body
             n += 1
-        session.commit()
+        await session.commit()
     return n

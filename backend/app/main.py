@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
         from app.services.skill_loader import load_all, sync_to_db
         from app.db.session import AsyncSessionLocal
         specs = load_all()
-        n = sync_to_db(specs, AsyncSessionLocal)
+        n = await sync_to_db(specs, AsyncSessionLocal)
         logger.info("skills_loaded_at_startup", count=len(specs), synced_to_db=n)
     except Exception as e:
         logger.error("skill_load_failed", error=str(e))

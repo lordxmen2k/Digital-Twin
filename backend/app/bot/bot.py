@@ -782,34 +782,6 @@ class TelegramBot:
             )
 
 
-# Standalone runner
-async def run_bot() -> None:
-    """Run the bot standalone (separate from the FastAPI server)."""
-    settings = get_settings()
-    setup_logging()
-
-    # Build all services
-    async with OllamaClient() as llm:
-        tts = TTSService()
-        search = SearchService()
-        persona = PersonaService(llm)
-        memory = MemoryService(llm)
-        look = LookService()
-        twin = TwinService(
-            llm=llm, tts=tts, memory=memory, persona=persona, search=search, look=look
-        )
-
-        bot = TelegramBot(twin)
-        await bot.start()
-
-        # Idle forever (until Ctrl+C)
-        try:
-            await asyncio.Event().wait()
-        except (KeyboardInterrupt, SystemExit):
-            pass
-        finally:
-            await bot.stop()
-
     # ── v4.2.0: tasks, proactive flows, goals, skill proposals, morning brief ──
 
     async def _cmd_tasks(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -983,6 +955,37 @@ async def run_bot() -> None:
             "🌅 *Your morning brief*\n\n" + "\n".join(bullets),
             parse_mode=ParseMode.MARKDOWN,
         )
+
+
+
+# Standalone runner
+async def run_bot() -> None:
+    """Run the bot standalone (separate from the FastAPI server)."""
+    settings = get_settings()
+    setup_logging()
+
+    # Build all services
+    async with OllamaClient() as llm:
+        tts = TTSService()
+        search = SearchService()
+        persona = PersonaService(llm)
+        memory = MemoryService(llm)
+        look = LookService()
+        twin = TwinService(
+            llm=llm, tts=tts, memory=memory, persona=persona, search=search, look=look
+        )
+
+        bot = TelegramBot(twin)
+        await bot.start()
+
+        # Idle forever (until Ctrl+C)
+        try:
+            await asyncio.Event().wait()
+        except (KeyboardInterrupt, SystemExit):
+            pass
+        finally:
+            await bot.stop()
+
 
 
 if __name__ == "__main__":
