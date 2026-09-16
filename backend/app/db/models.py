@@ -91,7 +91,10 @@ class Twin(Base):
 
     # Voice configuration
     default_voice_id: Mapped[str] = mapped_column(String(100))
-    default_voice_name: Mapped[str] = mapped_column(String(100))
+    # Nullable in the DB because the column was added in a later migration
+    # (20260916_0001_add_default_voice_name) after the table was already
+    # populated by earlier onboarding attempts. New twins always set this.
+    default_voice_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     current_voice_id: Mapped[str] = mapped_column(String(100))  # Active voice
     current_voice_name: Mapped[str] = mapped_column(String(100))
     voice_profiles: Mapped[list[dict]] = mapped_column(

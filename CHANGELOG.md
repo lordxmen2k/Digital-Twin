@@ -124,6 +124,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   few seconds." Real outages (status 5xx, persistent network failure)
   still surface clearly to the user.
 
+- **Schema drift: `twins.default_voice_name` missing from migrations.**
+  The `Twin` model gained a `default_voice_name` column (the
+  human-readable voice name that pairs with `default_voice_id`)
+  but no migration was ever written to add it to the table. Result:
+  every INSERT into `twins` raised
+  `UndefinedColumnError: column "default_voice_name" of relation
+  "twins" does not exist`, blocking the onboarding questionnaire
+  submit endpoint. Added migration `20260916_0001_add_default_voice_name.py`
+  that ALTER TABLE adds the column nullable (`IF NOT EXISTS`,
+  safe to run on existing rows). Updated `app/db/models.py` to
+  mark `default_voice_name` as `nullable=True` so the model
+  matches the DB. New twin rows still set the value via the
+  onboarding code path — only pre-existing rows can be NULL.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
