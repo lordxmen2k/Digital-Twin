@@ -1,10 +1,22 @@
-// API client with friendly error messages.
+// API client with friendly error messages + transient-failure retry.
 //
-// Why this exists: the default browser `fetch` throws "Failed to Fetch" on
-// network errors with no detail. We want users to see "Couldn't reach the
-// server — is it running?" instead.
+// Why this exists:
+//   1. The default browser `fetch` throws "Failed to Fetch" on network
+//      errors with no detail. We want users to see something useful.
+//   2. Next.js dev-server hot-reload (Fast Refresh) briefly pauses request
+//      handling (~100-200ms) to rebuild. Any request in that window comes
+//      back as `ERR_FAILED`, which the browser misleadingly reports as a
+//      CORS error because there was no response to verify headers on.
+//      Auto-retry with backoff makes those blips invisible to users.
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+// Retry config: 2 attempts (1 retry) with 500ms backoff. Tuned to absorb
+// the typical Next.js hot-reload window without making real outages feel
+// slow. If we needed to be smarter, we could detect "is the dev server
+// currently rebuilding" via the websocket, but this is enough.
+const RETRY_DELAY_MS = 500;
+const MAX_ATTEMPTS = 2;
 
 export class ApiError extends Error {
   status: number;
@@ -17,10 +29,24 @@ export class ApiError extends Error {
   }
 }
 
+// Distinguish between "the request never reached the server" (status 0,
+// fetch() threw) and "the server responded with a real status". The
+// former is the case where we retry; the latter is final.
+function isNetworkFailure(e: unknown): boolean {
+  if (!(e instanceof TypeError)) return false;
+  // Chrome/Edge: "Failed to fetch". Firefox: "NetworkError when attempting
+  // to fetch resource". Safari: "Load failed". All TypeError instances
+  // thrown by fetch() on network/CORS/abort.
+  return true;
+}
+
 function friendlyMessage(status: number, detail?: string): string {
-  // Network / CORS / server down
+  // status 0 = network failure (fetch threw). After retry exhaustion,
+  // this means the server genuinely couldn't be reached. Don't blame CORS
+  // specifically because the browser may have misreported that — the
+  // truth is "we couldn't complete the request, possibly transient".
   if (status === 0) {
-    return "Couldn't reach the server. Is it running on port 8000?";
+    return "The butler is taking a moment to respond. Please try again in a few seconds.";
   }
   // 401: not logged in (or session expired)
   if (status === 401) {
@@ -54,23 +80,57 @@ function friendlyMessage(status: number, detail?: string): string {
   return detail || `Something went wrong (HTTP ${status}).`;
 }
 
-export async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API}${path}`, {
-      ...init,
-      credentials: "include",  // send/receive cookies for auth
-      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-    });
-  } catch (e: any) {
-    // Network failure (server down, DNS error, CORS, offline)
-    throw new ApiError(
-      friendlyMessage(0),
-      0,
-      e?.message || "Network error"
-    );
-  }
+// Single fetch attempt. Returns Response or throws (network failure).
+async function attempt(
+  path: string,
+  init: RequestInit | undefined,
+): Promise<Response> {
+  return await fetch(`${API}${path}`, {
+    ...init,
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+  });
+}
 
+// Core: fetch with retry on transient network failures. On success returns
+// the parsed body. On final failure throws an ApiError with a friendly
+// message. Retries ONLY on network failures (fetch() throws) — never on
+// HTTP errors with a real status, because those are deterministic and the
+// user needs to see them.
+async function fetchWithRetry(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  let lastErr: unknown = null;
+  for (let attemptNum = 1; attemptNum <= MAX_ATTEMPTS; attemptNum++) {
+    try {
+      return await attempt(path, init);
+    } catch (e) {
+      lastErr = e;
+      if (!isNetworkFailure(e)) {
+        // Non-network error (shouldn't happen, but defensively rethrow).
+        throw e;
+      }
+      if (attemptNum < MAX_ATTEMPTS) {
+        // Wait then retry. This absorbs Next.js dev hot-reload blips.
+        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+        continue;
+      }
+    }
+  }
+  // All attempts failed with network errors → throw the friendly error.
+  // The browser may have misreported this as CORS but the truth is
+  // "couldn't complete after N attempts"; the friendly message reflects
+  // that without misleading the user about CORS specifically.
+  throw new ApiError(
+    friendlyMessage(0),
+    0,
+    lastErr instanceof Error ? lastErr.message : "Network error",
+  );
+}
+
+export async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetchWithRetry(path, init);
   return handleResponse<T>(response);
 }
 
@@ -133,6 +193,9 @@ async function handleResponse<T>(response: Response): Promise<T> {
 
 // Helper for download endpoints
 export async function apiDownload(path: string, filename: string): Promise<void> {
+  // Downloads don't retry — the user already clicked a button and the
+  // browser-native download UX is hard to retry cleanly. If it fails,
+  // surface the error.
   const response = await fetch(`${API}${path}`, {
     credentials: "include",
   });

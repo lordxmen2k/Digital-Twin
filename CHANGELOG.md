@@ -103,6 +103,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   future callers + the existing one-line call site stay readable
   about what's happening.
 
+- **`frontend/app/api-client.ts`: auto-retry transient network failures
+  + drop the misleading "Is it running on port 8000?" message.**
+  The Next.js dev server briefly pauses request handling (~100-200ms)
+  when it hot-reloads (Fast Refresh). Any request in that window
+  comes back as `ERR_FAILED`, which the browser misleadingly reports
+  as a CORS error because there was no response to verify headers on.
+  Added a 2-attempt retry with 500ms backoff on network failures
+  (TypeError from `fetch()` — Chrome, Edge, Firefox, Safari all throw
+  TypeError on network/CORS/abort). Retries only on network failures,
+  never on real HTTP error responses (those are deterministic and the
+  user needs to see them). Also replaced the
+  "Couldn't reach the server. Is it running on port 8000?" message —
+  which blamed CORS specifically when the truth was just
+  "we couldn't complete the request" — with
+  "The butler is taking a moment to respond. Please try again in a
+  few seconds." Real outages (status 5xx, persistent network failure)
+  still surface clearly to the user.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
