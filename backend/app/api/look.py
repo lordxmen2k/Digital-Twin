@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth_deps import get_current_user_with_twin
+from app.core.auth_deps import get_current_user_from_access_token
 from app.db.models import Twin, TwinLookAsset, User
 from app.db.session import get_db
 from app.services.look import (
@@ -109,7 +109,7 @@ async def get_options() -> LookOptionsResponse:
 
 @router.get("/current", response_model=LookCurrentResponse)
 async def get_current(
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> LookCurrentResponse:
     """Return the user's current canonical look. If no look is set,
@@ -133,7 +133,7 @@ async def get_current(
 @router.post("/generate", response_model=LookGenerateResponse)
 async def generate_grid(
     req: LookGenerateRequest,
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> LookGenerateResponse:
     """Generate a 4-candidate grid from the user's pick attributes.
@@ -185,7 +185,7 @@ async def generate_grid(
 @router.post("/pick", response_model=LookCurrentResponse)
 async def pick_candidate(
     req: LookPickRequest,
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> LookCurrentResponse:
     """User picked one of the candidates from a previous /generate call.
@@ -207,7 +207,7 @@ async def pick_candidate(
 
 @router.post("/clear", response_model=LookClearResponse)
 async def clear_look(
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> LookClearResponse:
     """Wipe the canonical look. Image gen falls back to no-reference."""

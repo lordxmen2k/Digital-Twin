@@ -26,12 +26,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth_deps import get_current_user_with_twin
+from app.core.auth_deps import get_current_user_from_access_token
 from app.db.models import Twin, TwinVideo, User
 from app.db.session import get_db
 from app.services.video import (
-    DEFAULT_NARRATION_TARGET_CHARS,
     DEFAULT_STILLS,
+    NARRATION_TARGET_CHARS,
     VideoBuildError,
     VideoService,
     get_video_service,
@@ -98,7 +98,7 @@ class VideoSettingsOut(BaseModel):
 # ---------------------------------------------------------------------
 @router.get("/settings", response_model=VideoSettingsOut)
 async def get_settings(
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> VideoSettingsOut:
     twin = (await db.execute(select(Twin).where(Twin.user_id == user.id))).scalar_one()
@@ -113,7 +113,7 @@ async def get_settings(
 @router.patch("/settings", response_model=VideoSettingsOut)
 async def update_settings(
     req: VideoSettingsRequest,
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> VideoSettingsOut:
     # Validate the time string
@@ -139,7 +139,7 @@ async def update_settings(
 @router.post("/generate", response_model=VideoDetailOut)
 async def generate_video(
     req: VideoGenerateRequest,
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> VideoDetailOut:
     """Build a new video. Returns 503 if ffmpeg is not installed."""
@@ -213,7 +213,7 @@ async def generate_video(
 
 @router.get("/list", response_model=list[VideoOut])
 async def list_videos(
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
     limit: int = 30,
 ) -> list[VideoOut]:
@@ -231,7 +231,7 @@ async def list_videos(
 @router.get("/{video_id}", response_model=VideoDetailOut)
 async def get_video(
     video_id: str,
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> VideoDetailOut:
     stmt = select(TwinVideo).where(
@@ -276,7 +276,7 @@ async def get_video(
 @router.get("/{video_id}/file")
 async def get_video_file(
     video_id: str,
-    user: User = Depends(get_current_user_with_twin),
+    user: User = Depends(get_current_user_from_access_token),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Stream the MP4 bytes. Used by the dashboard player + the bot

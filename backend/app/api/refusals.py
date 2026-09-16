@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from app.core.auth_deps import get_current_user_from_access_token
 from app.db.models import User
-from app.compliance.refusals import (
+from compliance.refusals import (
     REFUSALS,
     V4_1_REFUSAL_IDS,
     is_v4_1_refusal,
