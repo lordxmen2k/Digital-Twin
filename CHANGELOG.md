@@ -153,6 +153,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   has rated at least once. All 5 use `IF NOT EXISTS` so the
   migration is idempotent.
 
+- **Schema drift: `conversations.transcript` missing from migrations.**
+  Same pattern again — the Conversation model gained a `transcript`
+  JSONB column (full turn-by-turn log of the conversation) but no
+  migration added it. Result: every SELECT that ran at the start of
+  a bot turn (looking up the user's current open conversation) raised
+  `UndefinedColumnError: column conversations.transcript does not
+  exist`, and the bot replied with "Something went wrong. Try again."
+  Added migration `20260916_0003_add_conversations_transcript.py`
+  that ALTER TABLE adds the column JSONB NOT NULL DEFAULT `'[]'`
+  (existing conversations get an empty transcript — no backfill;
+  we don't have the data anymore).
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
