@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Start SearXNG (self-hosted metasearch) in a Docker container
+# OPTIONAL: Standalone SearXNG setup (NOT needed if you're using the docker
+# compose stack, which manages SearXNG for you at http://localhost:8888).
+#
+# Use this only if you want to run SearXNG independently of the compose
+# stack — e.g., to mount a custom settings.yml or run it on a different host.
 set -euo pipefail
 
 if ! command -v docker &> /dev/null; then

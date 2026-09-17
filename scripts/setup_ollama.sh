@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
-# Setup script for the 4070 Super (or any 12GB+ VRAM NVIDIA box)
-# Run once after cloning the repo
+# OPTIONAL: Setup native Ollama (NOT needed if you're using the docker compose stack,
+# which manages Ollama for you).
+#
+# Use this only if you want GPU-passthrough performance on Linux (compose on
+# macOS/Windows runs Ollama on CPU). For native Ollama on a 4070 Super or any
+# 12GB+ VRAM NVIDIA box.
+#
+# The compose stack already pulls qwen2.5:7b-instruct-q4_K_M and bge-large
+# on first boot, so this script is only useful if you want to manage Ollama
+# outside of Docker.
 set -euo pipefail
 
 echo "==============================================="
-echo "Digital Twin — Local setup for 4070 Super"
+echo "Digital Twin — Native Ollama setup (GPU)"
 echo "==============================================="
+echo ""
+echo "If you just want to run the app, skip this and run:"
+echo "  bash scripts/setup_dev.sh     # first time only"
+echo "  bash scripts/start_dev.sh     # start everything"
+echo ""
 
 # 1. Install Ollama
 if ! command -v ollama &> /dev/null; then
@@ -54,10 +67,11 @@ fi
 
 echo ""
 echo "==============================================="
-echo "✓ Local LLM + embeddings ready"
+echo "✓ Native Ollama ready"
 echo "==============================================="
-echo "Next:"
-echo "  1. Run scripts/setup_searxng.sh to install SearXNG"
-echo "  2. Copy backend/.env.example to backend/.env and fill in values"
-echo "  3. Run scripts/start_dev.sh to launch everything"
+echo "To use native Ollama instead of the Docker one, edit docker-compose.yml"
+echo "and remove the ollama service (or change OLLAMA_BASE_URL in .env)."
+echo ""
+echo "To use the Docker stack instead, just run:"
+echo "  bash scripts/start_dev.sh"
 echo "==============================================="

@@ -75,15 +75,16 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
-    # Pre-pull the default models on first boot. Comment out if you want
-    # to manage model pulls manually. ~5GB download the first time.
-    # entrypoint: ["/bin/sh", "-c"]
-    # command: >
-    #   "ollama serve &
-    #    sleep 5 &&
-    #    ollama pull qwen2.5:7b-instruct-q4_K_M &&
-    #    ollama pull bge-large &&
-    #    wait"
+    # Pre-pull default models on first boot (~5GB, one-time).
+    # If models already exist in the ollama_data volume, this is fast (no-op).
+    # To skip auto-pull and manage models manually, comment these lines.
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "ollama serve &
+       sleep 5 &&
+       ollama pull qwen2.5:7b-instruct-q4_K_M || true &&
+       ollama pull bge-large || true &&
+       wait"
 
   # ── SearXNG (metasearch, optional but recommended) ────────────────────────
   # Self-hosted web search so the butler can look things up without

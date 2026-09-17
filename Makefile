@@ -62,6 +62,12 @@ migrate-revision:  ## Create a new migration (autogenerate from model diff). Usa
 reset:  ## Wipe all user data (keeps schema, drops users/twins/memories/etc.)
 	bash scripts/start_dev.sh --reset
 
+stop:  ## Stop the dev stack (preserves data volumes)
+	bash scripts/stop_dev.sh
+
+wipe:  ## ⚠️  Stop stack AND wipe ALL data volumes (fresh slate)
+	bash scripts/wipe_dev.sh
+
 clean:  ## Remove venv, node_modules, .next, build artifacts
 	rm -rf backend/.venv frontend/node_modules frontend/.next
 	rm -rf backend/.cache
