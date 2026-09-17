@@ -52,10 +52,40 @@ fi
 # Compose forwards env via the `environment:` block, so this is handled.
 
 echo "→ Starting Digital Twin stack (Postgres + Redis + Ollama + SearXNG + backend + frontend)..."
-docker compose up -d --wait || {
+# Note: we deliberately do NOT pass --wait. Ollama's first boot can take 5-10
+# minutes to download qwen2.5 (5GB), and --wait would bail before that finishes.
+# Instead, we start everything in detached mode and poll health ourselves.
+docker compose up -d || {
   echo "✗ docker compose up failed. Run 'docker compose logs' to see what happened."
   exit 1
 }
+
+# Wait for the critical services (postgres + redis) to be healthy. These are
+# needed by the backend, which depends_on: them.
+echo "→ Waiting for Postgres + Redis (typically <30s)..."
+ATTEMPTS=0
+MAX_ATTEMPTS=30
+while [ $ATTEMPTS -lt $MAX_ATTEMPTS ]; do
+  PG_OK=$(docker inspect --format='{{.State.Health.Status}}' twin-postgres 2>/dev/null || echo "starting")
+  REDIS_OK=$(docker inspect --format='{{.State.Health.Status}}' twin-redis 2>/dev/null || echo "starting")
+  if [ "$PG_OK" = "healthy" ] && [ "$REDIS_OK" = "healthy" ]; then
+    break
+  fi
+  ATTEMPTS=$((ATTEMPTS + 1))
+  sleep 1
+done
+if [ "$PG_OK" != "healthy" ] || [ "$REDIS_OK" != "healthy" ]; then
+  echo "⚠ Postgres or Redis still unhealthy after ${MAX_ATTEMPTS}s"
+  echo "  Run 'docker compose ps' to check status"
+fi
+
+# Ollama may still be downloading its first-boot models. Check and warn.
+OLLAMA_OK=$(docker inspect --format='{{.State.Health.Status}}' twin-ollama 2>/dev/null || echo "starting")
+if [ "$OLLAMA_OK" != "healthy" ]; then
+  echo "→ Ollama is still starting (this can take 5-10 min on first boot for the 5GB qwen2.5 model)"
+  echo "  Run 'docker compose logs -f twin-ollama' to watch the download progress"
+  echo "  The app will start anyway — chat features will fail until models finish downloading"
+fi
 
 # Optional: wipe user data for fresh onboarding
 if [[ "${1:-}" == "--reset" ]]; then

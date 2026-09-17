@@ -68,22 +68,27 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
-    # Health: wait for /api/tags to respond, then models are loaded on demand.
+    # Health: just verify the Ollama HTTP server is up. /api/tags can be slow
+    # on first boot while models load — we don't care, we just need the socket.
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:11434/api/tags"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:11434/api/version || exit 1"]
       interval: 15s
       timeout: 5s
-      retries: 10
-      start_period: 30s
+      retries: 20
+      start_period: 600s
     # Pre-pull default models on first boot (~5GB, one-time).
     # If models already exist in the ollama_data volume, this is fast (no-op).
     # To skip auto-pull and manage models manually, comment these lines.
+    # The pull runs in the BACKGROUND so the entrypoint doesn't block on it
+    # (which would make the container look unhealthy while downloading).
     entrypoint: ["/bin/sh", "-c"]
     command: >
       "ollama serve &
-       sleep 5 &&
-       ollama pull qwen2.5:7b-instruct-q4_K_M || true &&
-       ollama pull bge-large || true &&
+       (
+         sleep 5
+         ollama pull qwen2.5:7b-instruct-q4_K_M || echo 'qwen2.5 pull failed (continuing)'
+         ollama pull bge-large || echo 'bge-large pull failed (continuing)'
+       ) &
        wait"
 
   # ── SearXNG (metasearch, optional but recommended) ────────────────────────
@@ -115,8 +120,13 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # Note: ollama is intentionally NOT service_healthy here. On first boot,
+      # Ollama needs ~5min to download qwen2.5 — making the backend depend on
+      # Ollama being healthy would block the whole stack from starting.
+      # Instead, we wait for the Ollama container to just be created, and
+      # the backend will retry / fall back gracefully if the model isn't ready.
       ollama:
-        condition: service_healthy
+        condition: service_started
     environment:
       APP_ENV: dev
       DATABASE_URL: postgresql+asyncpg://twin:twin@postgres:5432/twin
