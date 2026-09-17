@@ -138,36 +138,45 @@ class TelegramBot:
             # Polling mode (dev)
             await self._app.initialize()
             await self._app.start()
-            try:
-                await self._app.updater.start_polling()
-            except Conflict as e:
-                # Another instance is already polling with the same bot token.
-                # This happens when:
-                #   - You have a deployed instance of this bot (Render/Vercel/etc)
-                #     and a local dev instance using the same token
-                #   - Two local dev instances are running (start_dev.sh twice)
-                #   - The token leaked and someone else is running the bot
-                # We CANNOT fix this in code — Telegram's API rejects duplicate
-                # pollers server-side. Log a clear error and shut down the bot
-                # gracefully so the rest of the app (web UI, API, DB) keeps
-                # working without spamming error logs.
-                logger.error(
-                    "telegram_bot_conflict",
-                    username=self._bot_username,
-                    error=str(e),
-                    hint="Another bot instance is polling with this TELEGRAM_BOT_TOKEN. "
-                         "Fix: (1) stop any other deployed/dev instance, "
-                         "(2) rotate the token via @BotFather if it leaked, "
-                         "or (3) switch to webhook mode in .env.",
-                )
-                # Clean up the partially-initialized application
+            # Telegram rejects duplicate pollers with Conflict. The other
+            # instance will eventually time out (its long-poll gets cancelled),
+            # so we retry start_polling with exponential backoff. If after
+            # ~5 minutes we still can't get the lock, log clearly and bail.
+            import asyncio
+            backoff = 5  # seconds; doubles each failure
+            max_backoff = 60
+            deadline = asyncio.get_event_loop().time() + 300  # 5 min total
+            while True:
                 try:
-                    await self._app.stop()
-                    await self._app.shutdown()
-                except Exception:
-                    pass
-                self._app = None
-                return
+                    await self._app.updater.start_polling()
+                    break  # success
+                except Conflict as e:
+                    remaining = deadline - asyncio.get_event_loop().time()
+                    if remaining <= 0:
+                        logger.error(
+                            "telegram_bot_conflict_giving_up",
+                            username=self._bot_username,
+                            error=str(e),
+                            hint="Another bot instance held the polling lock for 5+ minutes. "
+                                 "Fix: (1) stop the other instance (deployed server, leaked token), "
+                                 "(2) /revoke + new token via @BotFather, or "
+                                 "(3) TELEGRAM_BOT_ENABLED=false in .env to disable.",
+                        )
+                        try:
+                            await self._app.stop()
+                            await self._app.shutdown()
+                        except Exception:
+                            pass
+                        self._app = None
+                        return
+                    logger.warning(
+                        "telegram_bot_polling_locked_retrying",
+                        username=self._bot_username,
+                        backoff_seconds=backoff,
+                        remaining_seconds=int(remaining),
+                    )
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, max_backoff)
         logger.info("telegram_bot_running")
 
     async def stop(self) -> None:
