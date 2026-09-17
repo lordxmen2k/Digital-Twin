@@ -72,6 +72,10 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/api/services/status || exit 1
 
-# Run with uvicorn directly (no --reload; that's a dev-only flag). 2 workers
-# is a sensible default for a single-GPU box; bump via WEB_CONCURRENCY env.
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-2}"]
+# Run with uvicorn directly (no --reload; that's a dev-only flag).
+# IMPORTANT: workers MUST be 1 because the Telegram bot uses long-polling,
+# and only one process can poll a given bot token at a time. Multiple
+# workers = multiple pollers = Conflict with each other.
+# For production with real load, switch to webhook mode (set TELEGRAM_USE_WEBHOOK=true)
+# and run as many workers as you need behind a reverse proxy.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"]
