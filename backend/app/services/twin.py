@@ -258,7 +258,7 @@ class TwinService:
         # decision so we have a trace.
         from app.services.skill_dispatcher import dispatch as skill_dispatch
         try:
-            skill_decision = skill_dispatch(
+            skill_decision = await skill_dispatch(
                 user_message=effective_user_text,
                 user_id=user.id,
             )

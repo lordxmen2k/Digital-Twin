@@ -80,7 +80,7 @@ class DispatchDecision:
 # We use the same embedding model as memory (bge-large via Ollama).
 # Importing the function here keeps the dispatcher testable: tests
 # can pass a stub embedder.
-def _default_embed(text: str) -> list[float]:
+async def _default_embed(text: str) -> list[float]:
     """Embed a single text using the project's LLM client.
 
     Falls back to a zero vector if embedding fails. The dispatcher
@@ -89,28 +89,9 @@ def _default_embed(text: str) -> list[float]:
     """
     try:
         from app.services.llm import OllamaClient  # local import
-        from app.core.config import get_settings
-        s = get_settings()
         client = OllamaClient()
-        # Synchronous embed (the dispatcher is sync). We accept the
-        # small overhead because dispatcher is called once per turn,
-        # not per skill.
-        import asyncio
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                # We're in an async context; use run_until_complete on
-                # a fresh loop in a thread. (Rare; dispatchers usually
-                # are not.)
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor() as ex:
-                    fut = ex.submit(
-                        asyncio.run, client.embed(text)
-                    )
-                    return fut.result(timeout=10)
-            return asyncio.run(client.embed(text))
-        except RuntimeError:
-            return asyncio.run(client.embed(text))
+        # Await the embed directly — we're already in an async context.
+        return await client.embed(text)
     except Exception as e:
         logger.warning("dispatcher_embed_failed err=%s", e)
         return [0.0] * 1024  # bge-large is 1024-dim; mismatch won't crash
@@ -135,17 +116,14 @@ def _cosine(a: list[float], b: list[float]) -> float:
 # The dispatcher
 # ---------------------------------------------------------------------------
 
-def _user_has_disabled_skill(user_id, skill_id: str) -> bool:
+async def _user_has_disabled_skill(user_id, skill_id: str) -> bool:
     """Check the per-user preference. Returns True iff the user has
     explicitly disabled this skill.
 
-    The DB is read on every dispatch; we accept the small overhead
-    because (a) the dispatcher is the only path that needs this and
-    (b) the lookup is indexed.
-
-    If the user has no row in user_skill_preferences for this skill,
-    the default is ENABLED (not disabled)."""
-    # Lazy import to keep the dispatcher import-light for tests
+    Async because the dispatcher itself is async — calling asyncio.run()
+    from inside an async context (FastAPI handler) raises RuntimeError,
+    so we just await the check directly.
+    """
     try:
         from app.db.models import UserSkillPreference
         from sqlalchemy import select
@@ -167,13 +145,13 @@ def _user_has_disabled_skill(user_id, skill_id: str) -> bool:
                 return False  # default enabled
             return not bool(row[0])
     try:
-        return asyncio.run(_check())
+        return await _check()
     except Exception as e:
         logger.warning("dispatcher_pref_check_failed err=%s", e)
         return False
 
 
-def dispatch(
+async def dispatch(
     user_message: str,
     user_id=None,
     force_skill_id: str | None = None,
@@ -213,7 +191,7 @@ def dispatch(
                 rationale=f"force_skill_id={force_skill_id!r} is master-disabled",
                 elapsed_ms=_elapsed_ms(t0),
             )
-        if user_id is not None and _user_has_disabled_skill(user_id, force_skill_id):
+        if user_id is not None and await _user_has_disabled_skill(user_id, force_skill_id):
             return DispatchDecision(
                 kind=DispatchDecisionKind.NO_SKILL,
                 rationale=f"force_skill_id={force_skill_id!r} is user-disabled",
@@ -244,7 +222,7 @@ def dispatch(
             elapsed_ms=_elapsed_ms(t0),
         )
 
-    user_vec = embed_fn(user_message)
+    user_vec = await embed_fn(user_message)
     if not user_vec or all(v == 0.0 for v in user_vec):
         return DispatchDecision(
             kind=DispatchDecisionKind.NO_SKILL,
@@ -255,13 +233,13 @@ def dispatch(
     scored: list[tuple[RegisteredSkill, float]] = []
     for rs in skills:
         # Per-user disable check (skipped when user_id is None)
-        if user_id is not None and _user_has_disabled_skill(user_id, rs.spec.id):
+        if user_id is not None and await _user_has_disabled_skill(user_id, rs.spec.id):
             continue
         # Embed the skill's description. We use the description only
         # (not the full body) for the matching step (progressive
         # disclosure). The body is loaded by the runner only after
         # selection.
-        skill_vec = embed_fn(rs.spec.description)
+        skill_vec = await embed_fn(rs.spec.description)
         score = _cosine(user_vec, skill_vec)
         scored.append((rs, score))
 
