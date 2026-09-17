@@ -152,6 +152,13 @@ services:
       DATABASE_URL_SYNC: postgresql+psycopg://twin:twin@postgres:5432/twin
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama:11434
+      # Ollama model to use for chat. Override in .env to switch models
+      # without rebuilding the image. Examples:
+      #   OLLAMA_MODEL=qwen2.5:7b-instruct-q4_K_M    (4.7GB VRAM, decent)
+      #   OLLAMA_MODEL=qwen2.5:3b-instruct-q4_K_M    (2GB VRAM, faster, more casual)
+      #   OLLAMA_MODEL=mistral-nemo:12b-instruct-q4_K_M (7GB VRAM, more personality)
+      #   OLLAMA_MODEL=dolphin-mistral:7b-q4_K_M     (3.8GB VRAM, very chatty)
+      OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-qwen2.5:7b-instruct-q4_K_M}
       # HuggingFace cache (Whisper model downloads). Keep under /home/app so
       # the non-root user owns it; faster-whisper defaults to ~/.cache/huggingface.
       HF_HOME: /home/app/.cache/huggingface
