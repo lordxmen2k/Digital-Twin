@@ -133,6 +133,9 @@ services:
       DATABASE_URL_SYNC: postgresql+psycopg://twin:twin@postgres:5432/twin
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama:11434
+      # HuggingFace cache (Whisper model downloads). Keep under /home/app so
+      # the non-root user owns it; faster-whisper defaults to ~/.cache/huggingface.
+      HF_HOME: /home/app/.cache/huggingface
       SEARXNG_URL: http://searxng:8888
       # CORS_ORIGINS: JSON list. Frontend runs on :3000 either on host or
       # via the `frontend` service. Both origins allowed.

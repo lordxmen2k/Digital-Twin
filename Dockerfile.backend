@@ -58,7 +58,11 @@ COPY --from=builder --chown=app:app /build/backend /app/backend
 RUN mkdir -p /app/backend/.cache/tts \
                 /app/backend/.cache/whisper \
                 /app/backend/data/generated_images \
-    && chown -R app:app /app/backend/.cache /app/backend/data
+                /home/app/.cache/huggingface \
+                /home/app/.cache/huggingface/xet \
+                /home/app/.cache/huggingface/xet/logs \
+    && chown -R app:app /app/backend/.cache /app/backend/data /home/app/.cache \
+    && chmod -R 755 /home/app
 
 WORKDIR /app/backend
 
