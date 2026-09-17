@@ -210,8 +210,8 @@ export default function PersonaPage() {
 
       <AnswersSection
         answers={persona.answers}
-        onCommit={(roundId, qId, value) => {
-          updateCustom(undefined, undefined, roundId, qId, value);
+        onCommit={async (roundId, qId, value) => {
+          await updateCustom(undefined, undefined, roundId, qId, value);
         }}
         onDirty={(roundId, qId) => {
           markAnswerDirty(roundId, qId);
