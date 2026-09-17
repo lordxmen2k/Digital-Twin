@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { api } from "../../api-client";
+import { api, apiPut } from "../../api-client";
 import {
   Loader2,
   Shield,
@@ -83,10 +83,7 @@ export default function RefusalsPage() {
   async function updateToneMode(newMode: "congruent" | "neutral") {
     setTwinToneMode(newMode);
     try {
-      await api("/api/refusals/tone-mode", {
-        method: "PUT",
-        body: { mode: newMode },
-      });
+      await apiPut("/api/refusals/tone-mode", { mode: newMode });
     } catch (e: any) {
       setError(e?.message || "Failed to update tone mode");
       // Revert

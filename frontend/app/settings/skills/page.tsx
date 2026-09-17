@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { api } from "../../api-client";
+import { api, apiPut } from "../../api-client";
 import {
   Loader2,
   Power,
@@ -99,9 +99,8 @@ export default function SkillsPage() {
       prev.map((s) => (s.id === skill.id ? { ...s, enabled: newEnabled } : s))
     );
     try {
-      await api(`/api/skills/${encodeURIComponent(skill.id)}/enabled`, {
-        method: "PUT",
-        body: { enabled: newEnabled },
+      await apiPut(`/api/skills/${encodeURIComponent(skill.id)}/enabled`, {
+        enabled: newEnabled,
       });
     } catch (e: any) {
       // Revert
