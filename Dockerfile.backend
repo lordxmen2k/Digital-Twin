@@ -46,8 +46,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy the installed Python deps from the builder.
 COPY --from=builder /install /usr/local
 
-# Copy the application code.
-COPY --from=builder /build/backend /app/backend
+# Copy the application code. --chown=app:app so the non-root runtime user
+# can read the source (uvicorn imports from here) AND write the cache dirs
+# that the app creates at runtime (./.cache/tts, ./data/generated_images).
+COPY --from=builder --chown=app:app /build/backend /app/backend
+
+# Pre-create the runtime-writeable directories that the app uses for caching
+# and generated content. Doing this at build time (with the right ownership)
+# means the app user can write to them at runtime without permission errors.
+# These mirror the defaults in app/core/config.py.
+RUN mkdir -p /app/backend/.cache/tts \
+                /app/backend/.cache/whisper \
+                /app/backend/data/generated_images \
+    && chown -R app:app /app/backend/.cache /app/backend/data
 
 WORKDIR /app/backend
 
