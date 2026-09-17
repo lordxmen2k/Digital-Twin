@@ -141,6 +141,10 @@ services:
       # or docker secrets, NOT committed.
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required — set in .env}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # Master switch for the Telegram bot. Set TELEGRAM_BOT_ENABLED=false in
+      # .env if another instance is already polling with this token — running
+      # both will cause Telegram to reject the second poller with Conflict.
+      TELEGRAM_BOT_ENABLED: ${TELEGRAM_BOT_ENABLED:-true}
       MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
       BUTLER_BACKUP_KEY: ${BUTLER_BACKUP_KEY:-}
       LOG_LEVEL: INFO

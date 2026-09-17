@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     telegram_bot_username: str = ""  # e.g. "MyTwinBot"
     telegram_webhook_url: str = ""  # e.g. "https://api.example.com/telegram/webhook"
     telegram_use_webhook: bool = False  # False = polling (easier for dev)
+    # Master switch for starting the bot at all. Set to false to skip bot
+    # startup (e.g., when the token is already in use by another deployed
+    # instance — running both will cause Telegram to reject the second poller).
+    # The web UI / API / DB keep working; only Telegram chat is unavailable.
+    telegram_bot_enabled: bool = True
 
     # Ollama (local LLM + embeddings)
     ollama_base_url: str = "http://localhost:11434"

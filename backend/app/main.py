@@ -99,7 +99,10 @@ async def lifespan(app: FastAPI):
     )
 
     # Start the Telegram bot (polling mode in dev, webhook in prod)
-    if settings.telegram_bot_token:
+    if not settings.telegram_bot_enabled:
+        logger.warning("telegram_bot_disabled_via_env")
+        app.state.telegram_bot = None
+    elif settings.telegram_bot_token:
         from app.bot.bot import TelegramBot
 
         try:
