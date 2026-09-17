@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useAuth, api } from "../api-client";
+import { useAuth } from "../auth-context";
+import { api } from "../api-client";
 import { User, Brain, Mic, Database, MessageCircle, ArrowRight, Loader2, CheckCircle2, AlertCircle, Download, Trash2, Image as ImageIcon, Video as VideoIcon, BookOpen, Paperclip, Plug, Type, Bell } from "lucide-react";
 import { useRouter } from "next/navigation";
 

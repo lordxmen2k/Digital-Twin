@@ -359,7 +359,7 @@ export default function MemoriesPage() {
                     )}
                   </button>
                   <button
-                    onClick={() => forget(m)}
+                    onClick={() => forget(m.id)}
                     disabled={forgetting === m.id}
                     className="text-muted-foreground hover:text-red-400 p-1.5"
                     title="Forget this memory"
