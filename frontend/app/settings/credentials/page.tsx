@@ -76,8 +76,8 @@ export default function CredentialsPage() {
     setError(null);
     try {
       const [a, c] = await Promise.all([
-        api.get<Integration[]>("/api/integrations/available"),
-        api.get<Connection[]>("/api/credentials"),
+        api<Integration[]>("/api/integrations/available"),
+        api<Connection[]>("/api/credentials"),
       ]);
       setAvailable(a);
       setActive(c);

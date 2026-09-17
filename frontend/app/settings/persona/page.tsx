@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import { api } from "../../api-client";
+import { api, apiPost } from "../../api-client";
 import { Loader2, RefreshCw, Check, Edit3, Save, X, Plus, Trash2, Sparkles } from "lucide-react";
 
 type Persona = {
@@ -1045,7 +1045,7 @@ function DriftTimelineSection() {
   async function loadSignals() {
     setLoading(true);
     try {
-      const data = await api.get<{ total: number; signals: LearningSignal[] }>(
+      const data = await api<{ total: number; signals: LearningSignal[] }>(
         "/api/settings/persona/learning-history"
       );
       setSignals(data.signals);
@@ -1068,7 +1068,7 @@ function DriftTimelineSection() {
     }
     setReverting(index);
     try {
-      await api.post(`/api/settings/persona/learning-history/${index}/revert`, {});
+      await apiPost(`/api/settings/persona/learning-history/${index}/revert`, {});
       // Reload to show the new state
       await loadSignals();
     } catch (e: any) {
