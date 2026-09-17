@@ -136,6 +136,14 @@ services:
       # HuggingFace cache (Whisper model downloads). Keep under /home/app so
       # the non-root user owns it; faster-whisper defaults to ~/.cache/huggingface.
       HF_HOME: /home/app/.cache/huggingface
+      # Whisper model size. Must be set explicitly here so pydantic-settings
+      # can pick it up — otherwise the container's process env doesn't have
+      # it and the default ('base') is used. Override in .env:
+      #   WHISPER_MODEL=base     (fast, 150MB, ~20% WER)
+      #   WHISPER_MODEL=large-v3 (slow, 3GB, ~7% WER)
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
       SEARXNG_URL: http://searxng:8888
       # CORS_ORIGINS: JSON list. Frontend runs on :3000 either on host or
       # via the `frontend` service. Both origins allowed.
