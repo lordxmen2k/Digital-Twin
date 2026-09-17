@@ -21,6 +21,9 @@ help:  ## Show this help message
 install:  ## Set up Python venv + install backend deps + run migrations
 	bash scripts/setup_dev.sh
 
+typecheck:  ## Check frontend TS types + relative imports (catches broken api calls, wrong imports, sync handlers in async props)
+	bash scripts/check_frontend_types.sh
+
 run:  ## Start the full dev stack (backend + frontend + Docker containers)
 	bash scripts/start_dev.sh
 
