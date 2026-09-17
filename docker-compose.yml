@@ -64,6 +64,25 @@ services:
     image: ollama/ollama:latest
     container_name: twin-ollama
     restart: unless-stopped
+    # NVIDIA GPU passthrough. Requires:
+    #   1. NVIDIA driver installed on the host
+    #   2. NVIDIA Container Toolkit (nvidia-docker2) installed
+    #   3. WSL2 (Windows) or native Linux
+    # On macOS or systems without an NVIDIA GPU, comment out the
+    # deploy.resources block and Ollama will run on CPU (slower but works).
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      # Tell Ollama which GPU layers to offload. With 12GB VRAM we can
+      # fit the entire 7B Q4 model + context. Larger models (13B, 30B)
+      # will spill to CPU/RAM automatically.
+      NVIDIA_VISIBLE_DEVICES: all
+      OLLAMA_NUM_GPU: 999  # offload as many layers as possible
     ports:
       - "11434:11434"
     volumes:
