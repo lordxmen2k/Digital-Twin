@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { api } from "../../../api-client";
+import { api } from "../../api-client";
 import { Loader2, Check, X, AlertCircle, Plug, Globe } from "lucide-react";
 
 type McpStatus = {

@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { api } from "../../../api-client";
+import { api } from "../../api-client";
 import { Loader2, AlertCircle, Bell, BellOff, ThumbsUp, ThumbsDown, Check } from "lucide-react";
 
 type PingsSettings = {

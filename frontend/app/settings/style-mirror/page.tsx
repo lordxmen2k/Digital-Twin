@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { api } from "../../../api-client";
+import { api } from "../../api-client";
 import { Loader2, AlertCircle, Check, X, Type } from "lucide-react";
 
 type StyleMirror = {

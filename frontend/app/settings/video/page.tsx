@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api } from "../../../api-client";
+import { api } from "../../api-client";
 import { Loader2, Video as VideoIcon, Sparkles, AlertTriangle, Clock, Calendar } from "lucide-react";
 
 type VideoSettings = {

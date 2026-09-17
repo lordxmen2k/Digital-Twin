@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { api } from "../../../api-client";
+import { api } from "../../api-client";
 import { Loader2, Check, AlertCircle, BookOpen, Video as VideoIcon } from "lucide-react";
 
 type JournalSettings = {
