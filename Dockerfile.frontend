@@ -40,7 +40,12 @@ WORKDIR /app
 # Copy the standalone output (Next.js puts everything we need in /app/.next/standalone)
 COPY --from=builder --chown=app:app /build/.next/standalone ./
 COPY --from=builder --chown=app:app /build/.next/static ./.next/static
-COPY --from=builder --chown=app:app /build/public ./public 2>/dev/null || true
+# `public/` is optional — Next.js creates it when the app has static assets.
+# Copy it if it exists, otherwise leave it out. Use a small RUN guard since
+# COPY doesn't support shell redirection (no `|| true`).
+RUN if [ -d /build/public ]; then \
+      cp -r --chown=app:app /build/public /app/public; \
+    fi
 
 USER app
 
