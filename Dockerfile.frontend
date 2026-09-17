@@ -1,0 +1,61 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Digital Twin — Frontend image (Next.js standalone build)
+# Build target: production
+#   docker build -f Dockerfile.frontend -t digital-twin-frontend:<tag> .
+#   docker run --rm -p 3000:3000 \
+#     -e NEXT_PUBLIC_API_URL=https://api.example.com \
+#     digital-twin-frontend:<tag>
+#
+# Uses Next.js's `output: standalone` mode (configured in next.config.js)
+# which produces a self-contained /app folder with only the files Next.js
+# actually needs at runtime. Keeps the runtime image under ~150MB instead
+# of shipping the full node_modules.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Stage 1: install + build ─────────────────────────────────────────────────
+FROM node:20-alpine AS builder
+
+WORKDIR /build
+
+# Install deps first (better layer cache: source changes don't bust this).
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm ci --no-audit --no-fund
+
+# Build the app. NEXT_PUBLIC_* vars are inlined at build time, so the API
+# URL needs to be set at build, not runtime. Pass via --build-arg.
+COPY frontend/ ./
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+RUN npm run build
+
+# ── Stage 2: minimal runtime ─────────────────────────────────────────────────
+FROM node:20-alpine AS runtime
+
+# Non-root user. Tini for proper signal handling (Next.js + standalone).
+RUN addgroup -S app && adduser -S -G app -u 1001 app \
+    && apk add --no-cache tini
+
+WORKDIR /app
+
+# Copy the standalone output (Next.js puts everything we need in /app/.next/standalone)
+COPY --from=builder --chown=app:app /build/.next/standalone ./
+COPY --from=builder --chown=app:app /build/.next/static ./.next/static
+COPY --from=builder --chown=app:app /build/public ./public 2>/dev/null || true
+
+USER app
+
+ENV PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    NODE_ENV=production
+
+EXPOSE 3000
+
+# Health check: just confirm Next.js is serving HTML. The / page is
+# always available (auth check happens client-side).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD wget -q -O- http://127.0.0.1:3000/ >/dev/null || exit 1
+
+# tini reaps zombies and forwards signals (SIGTERM) to node cleanly so
+# docker stop / docker compose down shuts down in <10s instead of hanging.
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "server.js"]

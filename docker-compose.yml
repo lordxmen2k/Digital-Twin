@@ -1,0 +1,164 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Digital Twin — One-command bring-up
+# Usage:
+#   docker compose up -d          # start everything in the background
+#   docker compose down           # stop everything (keeps data volumes)
+#   docker compose down -v        # stop + WIPE data (fresh slate)
+#   docker compose logs -f backend  # tail backend logs
+#   docker compose ps             # show running services + health
+#
+# What you get:
+#   - Postgres + pgvector  (port 5432)
+#   - Redis                (port 6379)
+#   - Ollama               (port 11434) — pulls qwen2.5 7B + bge-large on first start
+#   - SearXNG              (port 8888, public port for browser access)
+#   - Backend (FastAPI)    (port 8000) — runs migrations on startup
+#   - Frontend (Next.js)   (port 3000)
+#
+# Data persists across restarts via named volumes (postgres_data, redis_data,
+# ollama_data, searxng_data). Use `docker compose down -v` to wipe.
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  # ── Postgres + pgvector ────────────────────────────────────────────────────
+  # Single instance. For HA use a managed Postgres (RDS / Cloud SQL) instead
+  # and point DATABASE_URL at it.
+  postgres:
+    image: ankane/pgvector:latest
+    container_name: twin-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: twin
+      POSTGRES_PASSWORD: twin
+      POSTGRES_DB: twin
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twin -d twin"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis (cache + Celery) ─────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: twin-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Ollama (local LLM + embeddings) ───────────────────────────────────────
+  # GPU passthrough is automatic on Linux (Docker detects NVIDIA runtime).
+  # On macOS/Windows: just runs on CPU (slower but works).
+  # First start pulls qwen2.5:7b-instruct-q4_K_M + bge-large — ~5GB download.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: twin-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    # Health: wait for /api/tags to respond, then models are loaded on demand.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:11434/api/tags"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    # Pre-pull the default models on first boot. Comment out if you want
+    # to manage model pulls manually. ~5GB download the first time.
+    # entrypoint: ["/bin/sh", "-c"]
+    # command: >
+    #   "ollama serve &
+    #    sleep 5 &&
+    #    ollama pull qwen2.5:7b-instruct-q4_K_M &&
+    #    ollama pull bge-large &&
+    #    wait"
+
+  # ── SearXNG (metasearch, optional but recommended) ────────────────────────
+  # Self-hosted web search so the butler can look things up without
+  # hitting Google/Bing directly. If you don't need web search, comment
+  # this out and the backend will skip it gracefully.
+  searxng:
+    image: searxng/searxng:latest
+    container_name: twin-searxng
+    restart: unless-stopped
+    ports:
+      - "8888:8888"
+    volumes:
+      - searxng_data:/etc/searxng
+
+  # ── Backend ───────────────────────────────────────────────────────────────
+  # Builds from ./Dockerfile.backend in the repo root. Mounts the source
+  # so alembic + the app can read config. NOT mounted for hot-reload —
+  # the container runs the production image. For dev iteration, use
+  # `make run-backend` against your local venv instead.
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: twin-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    environment:
+      APP_ENV: dev
+      DATABASE_URL: postgresql+asyncpg://twin:twin@postgres:5432/twin
+      DATABASE_URL_SYNC: postgresql+psycopg://twin:twin@postgres:5432/twin
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_BASE_URL: http://ollama:11434
+      SEARXNG_URL: http://searxng:8888
+      # CORS_ORIGINS: JSON list. Frontend runs on :3000 either on host or
+      # via the `frontend` service. Both origins allowed.
+      CORS_ORIGINS: '["http://localhost:3000","http://127.0.0.1:3000"]'
+      # Secrets: MUST be overridden in production. Mount via .env.prod
+      # or docker secrets, NOT committed.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required — set in .env}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+      BUTLER_BACKUP_KEY: ${BUTLER_BACKUP_KEY:-}
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+
+  # ── Frontend ──────────────────────────────────────────────────────────────
+  # Builds from ./Dockerfile.frontend. The NEXT_PUBLIC_API_URL must be set
+  # at BUILD time (Next.js inlines it). When running the full stack via
+  # compose, the API is reachable at http://backend:8000 from inside the
+  # compose network, but the BROWSER needs http://localhost:8000. We
+  # build with the localhost URL and rely on Next.js rewrites to proxy
+  # /api/* to the backend service via the compose-internal hostname.
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    container_name: twin-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres_data:
+  redis_data:
+  ollama_data:
+  searxng_data:

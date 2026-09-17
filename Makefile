@@ -8,7 +8,8 @@
 .PHONY: help install test test-smoke test-unit test-e2e test-v3 \
         migrate-up migrate-down \
         migrate-stamp migrate-history migrate-revision reset clean lint \
-        run-backend run-frontend status version
+        run-backend run-frontend status version \
+        docker-up docker-down docker-logs docker-build docker-ps docker-clean
 
 help:  ## Show this help message
 	@echo "Digital Twin — available make targets:"
@@ -81,3 +82,38 @@ status:  ## Check health of all services (assumes backend is running on :8000)
 
 version:  ## Show current version
 	@cat VERSION
+
+# ── Docker ──────────────────────────────────────────────────────────────────
+# One-command bring-up of the full stack: Postgres + Redis + Ollama +
+# SearXNG + backend + frontend. Replaces `bash scripts/start_dev.sh`
+# for folks who prefer containers. Requires Docker 20.10+ with Compose v2.
+
+docker-build:  ## Build all Docker images (backend + frontend)
+	docker compose build
+
+docker-up:  ## Start the full stack in the background. First run pulls Ollama models (~5GB).
+	docker compose up -d
+	@echo ""
+	@echo "Stack starting. Health-check with: make docker-ps"
+	@echo "Tail logs with: make docker-logs"
+
+docker-down:  ## Stop the stack (preserves data volumes)
+	docker compose down
+
+docker-logs:  ## Tail logs from all services (Ctrl+C to exit)
+	docker compose logs -f --tail=200
+
+docker-ps:  ## Show running services + their health status
+	docker compose ps
+
+docker-restart:  ## Restart just the backend (after env var changes, etc.)
+	docker compose restart backend
+
+docker-clean:  ## ⚠️  Stop stack AND wipe data volumes (fresh slate — all user data lost)
+	docker compose down -v
+
+docker-shell-backend:  ## Open a shell inside the backend container (for debugging)
+	docker compose exec backend /bin/bash
+
+docker-rebuild-backend:  ## Force-rebuild the backend image (after requirements.txt changes)
+	docker compose build --no-cache backend

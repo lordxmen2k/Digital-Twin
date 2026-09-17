@@ -1,0 +1,66 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Digital Twin — Backend image
+# Build target: production
+#   docker build -f Dockerfile.backend -t digital-twin-backend:<tag> .
+#   docker run --rm -p 8000:8000 \
+#     -e DATABASE_URL=... -e JWT_SECRET=... \
+#     digital-twin-backend:<tag>
+#
+# The image is intentionally minimal: just the Python deps + source code,
+# no build tools, no dev packages. Multi-stage keeps the runtime image
+# under ~500MB instead of ~2GB.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Stage 1: build dependencies into a wheel cache ────────────────────────────
+FROM python:3.13-slim AS builder
+
+# System deps for building psycopg-binary (libpq, gcc) — these don't carry
+# over to the runtime image.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+
+# Install Python deps into a target dir we can COPY from later. Pinning
+# in requirements.txt is the source of truth — this just installs them.
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+# Copy the application code.
+COPY backend/ ./backend/
+
+# ── Stage 2: minimal runtime ─────────────────────────────────────────────────
+FROM python:3.13-slim AS runtime
+
+# Runtime system deps — just libpq for psycopg-binary to load libpq at
+# runtime. No compiler, no git, no build tools. Keeps the attack surface
+# small.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system app && useradd --system --gid app --uid 1001 app
+
+# Copy the installed Python deps from the builder.
+COPY --from=builder /install /usr/local
+
+# Copy the application code.
+COPY --from=builder /build/backend /app/backend
+
+WORKDIR /app/backend
+
+# Drop privileges. The container should never run as root.
+USER app
+
+EXPOSE 8000
+
+# Health check: hit /api/services/status which probes every service
+# dependency. Returns 200 only when DB + Ollama + SearXNG are reachable.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/api/services/status || exit 1
+
+# Run with uvicorn directly (no --reload; that's a dev-only flag). 2 workers
+# is a sensible default for a single-GPU box; bump via WEB_CONCURRENCY env.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-2}"]

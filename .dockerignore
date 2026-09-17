@@ -1,0 +1,66 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Docker build context exclusions.
+# Without this, every `docker build` uploads the entire repo (including
+# .git/, node_modules/, .venv/, .next/, etc) to the build daemon. That's
+# slow, and it can leak secrets (.env, *.key, *.pem) into image layers.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# VCS
+.git/
+.gitignore
+.gitattributes
+
+# Python build artifacts + caches
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/.pytest_cache/
+**/.ruff_cache/
+backend/.venv/
+backend/.venv-test/
+backend/.cache/
+
+# Node build artifacts + caches
+**/node_modules/
+**/.next/
+**/.npm/
+frontend/.turbo/
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Environment files (NEVER bake secrets into images)
+.env
+.env.*
+!.env.example
+
+# Logs / runtime data
+*.log
+logs/
+backend/data/
+backend/data_local/
+data/
+twin_data/
+
+# Docker / CI
+docker-compose*.yml
+Dockerfile*
+.dockerignore
+.github/
+
+# Test artifacts
+.coverage
+htmlcov/
+.pytest_cache/
+*.egg-info/
+
+# Docs build artifacts (only needed if you run mkdocs, which we don't)
+docs/_build/
+site/
+
+# OS-specific junk
+Thumbs.db

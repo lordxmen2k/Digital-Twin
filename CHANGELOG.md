@@ -179,6 +179,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   have no audio). Also adds `ix_turns_user_id` index since
   `user_id` is a hot lookup column.
 
+- **Docker bring-up: production-grade containers + one-command
+  stack.** Added `Dockerfile.backend` (multi-stage, ~500MB runtime
+  image, non-root user, healthcheck on `/api/services/status`),
+  `Dockerfile.frontend` (Next.js standalone output, ~150MB runtime,
+  tini for proper signal handling), and `docker-compose.yml`
+  that brings up the full stack in one command: Postgres +
+  pgvector, Redis, Ollama, SearXNG, backend, frontend. All services
+  use healthchecks; the backend waits for Postgres + Redis + Ollama
+  to be healthy before starting; volumes persist across restarts
+  (use `make docker-clean` to wipe). Also added a top-level
+  `.env.example` for the docker path (separate from the existing
+  `backend/.env.example` for the local-dev path), `.dockerignore`
+  to keep build context small, `output: "standalone"` to
+  `frontend/next.config.js` (required by the frontend Dockerfile),
+  and 9 new `make docker-*` targets (build, up, down, logs, ps,
+  restart, shell, rebuild, clean). Use `make docker-up` instead of
+  `bash scripts/start_dev.sh` for a clean reproducible environment;
+  the dev script still works for hot-reload iteration.
+
 ## [6.0.0] - 2026-09-08 — Share mode + per-user dashboard + user list
 
 ### Big-picture
