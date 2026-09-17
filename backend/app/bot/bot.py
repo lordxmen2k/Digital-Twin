@@ -18,6 +18,7 @@ import structlog
 from sqlalchemy import select
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
+from telegram.error import Conflict
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -137,7 +138,36 @@ class TelegramBot:
             # Polling mode (dev)
             await self._app.initialize()
             await self._app.start()
-            await self._app.updater.start_polling()
+            try:
+                await self._app.updater.start_polling()
+            except Conflict as e:
+                # Another instance is already polling with the same bot token.
+                # This happens when:
+                #   - You have a deployed instance of this bot (Render/Vercel/etc)
+                #     and a local dev instance using the same token
+                #   - Two local dev instances are running (start_dev.sh twice)
+                #   - The token leaked and someone else is running the bot
+                # We CANNOT fix this in code — Telegram's API rejects duplicate
+                # pollers server-side. Log a clear error and shut down the bot
+                # gracefully so the rest of the app (web UI, API, DB) keeps
+                # working without spamming error logs.
+                logger.error(
+                    "telegram_bot_conflict",
+                    username=self._bot_username,
+                    error=str(e),
+                    hint="Another bot instance is polling with this TELEGRAM_BOT_TOKEN. "
+                         "Fix: (1) stop any other deployed/dev instance, "
+                         "(2) rotate the token via @BotFather if it leaked, "
+                         "or (3) switch to webhook mode in .env.",
+                )
+                # Clean up the partially-initialized application
+                try:
+                    await self._app.stop()
+                    await self._app.shutdown()
+                except Exception:
+                    pass
+                self._app = None
+                return
         logger.info("telegram_bot_running")
 
     async def stop(self) -> None:
