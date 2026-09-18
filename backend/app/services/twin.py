@@ -217,7 +217,7 @@ class TwinService:
                 twin_stmt_local = select(Twin).where(Twin.user_id == user.id)
                 twin_local = (await db.execute(twin_stmt_local)).scalar_one_or_none()
                 if twin_local and self.tts:
-                    from app.services.voice_resolver import resolve_voice_for_provider
+                    from app.services.tts import resolve_voice_for_provider
                     active_voice_id, _ = resolve_voice_for_provider(
                         twin_local, self.tts.provider
                     )
