@@ -170,33 +170,13 @@ class TwinService:
             user_image_bytes: Optional attached image (from Telegram photo).
             user_image_mime: MIME type of the attached image.
         """
-        # Get twin
-        twin_stmt = select(Twin).where(Twin.user_id == user.id)
-        twin = (await db.execute(twin_stmt)).scalar_one_or_none()
-        if not twin:
-            raise ValueError("User has no twin; complete onboarding first")
-
-        # Get or create conversation
-        conversation = await self.get_or_create_conversation(db, user)
-
-        # ── Raw mode: truly raw. Just user message → model → reply. ──
-        # No system prompt. No persona. No memory. No search. No history.
-        # No persona_mode. No image understanding. Just the bare text.
-        from app.core.config import get_settings
-        chat_mode = get_settings().chat_mode
-
-        if chat_mode == "raw":
-            # Truly raw: just user text → model → reply. Nothing else.
-            # IMPORTANT: send system=" " (single space) NOT system=None
-            # and NOT system="".
-            # Ollama models have a baked-in default system prompt
-            # (e.g. "You are Dolphin, a helpful AI assistant." for
-            # dolphin-mistral). When system=None is sent OR the field
-            # is missing, Ollama falls back to that default.
-            # An empty string is falsy in Python so the client doesn't
-            # even send the field. A single space is truthy so the
-            # client sends it, and Ollama uses it instead of the
-            # default. The space is a no-op for the model.
+        # ── RAW MODE CHECK FIRST — before any DB work or history load ──
+        # This is the bulletproof raw path. If CHAT_MODE=raw is set in the
+        # container env (any source — .env, docker-compose, manual -e),
+        # we skip EVERYTHING and just call the LLM with the user's text.
+        # No history. No persona. No system prompt. No memory. No search.
+        import os
+        if os.environ.get("CHAT_MODE", "").strip().lower() == "raw":
             messages = [{"role": "user", "content": user_text}]
             twin_text = await self.llm.chat(
                 messages=messages,
@@ -206,19 +186,53 @@ class TwinService:
                 top_k=60,
                 repeat_penalty=1.15,
             )
-            # Return same shape as the persona path so the caller
-            # doesn't have to branch.
+            # Persist the turn so conversation history stays consistent
+            conversation = await self.get_or_create_conversation(db, user)
+            from app.db.models import Turn
+            turn = Turn(
+                conversation_id=conversation.id,
+                user_id=user.id,
+                user_text=user_text,
+                user_audio_duration_s=user_audio_duration_s,
+                user_audio_was_voice=is_voice,
+                twin_text=twin_text,
+            )
+            db.add(turn)
+            await db.flush()
+            try:
+                turn.embedding = await self.llm.embed(
+                    f"User: {user_text}\nTwin: {twin_text}"
+                )
+            except Exception:
+                pass
+            conversation.message_count += 1
+            await db.commit()
+            logger.info(
+                "raw_mode_reply",
+                user_id=str(user.id),
+                model=self.llm.llm_model,
+                response_len=len(twin_text),
+            )
             return TwinReply(
                 text=twin_text,
                 audio=None,
                 conversation_id=conversation.id,
-                turn_id=None,
+                turn_id=turn.id,
                 memories_used=[],
                 web_search_used=False,
                 generated_image=None,
                 image_description=None,
                 user_image_bytes=user_image_bytes,
             )
+
+        # Get twin
+        twin_stmt = select(Twin).where(Twin.user_id == user.id)
+        twin = (await db.execute(twin_stmt)).scalar_one_or_none()
+        if not twin:
+            raise ValueError("User has no twin; complete onboarding first")
+
+        # Get or create conversation
+        conversation = await self.get_or_create_conversation(db, user)
 
         # Build context — fall back to the same direct persona used at
         # onboarding, NOT the corporate "friendly AI companion" boilerplate.
