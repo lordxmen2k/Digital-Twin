@@ -159,6 +159,9 @@ services:
       #   OLLAMA_MODEL=mistral-nemo:12b-instruct-q4_K_M (7GB VRAM, more personality)
       #   OLLAMA_MODEL=dolphin-mistral:7b-q4_K_M     (3.8GB VRAM, very chatty)
       OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-qwen2.5:7b-instruct-q4_K_M}
+      # Chat mode. Options: persona (default) | raw
+      # raw bypasses persona/memory/search — pure model interaction
+      CHAT_MODE: ${CHAT_MODE:-persona}
       # TTS provider. Options:
       #   minimax - MiniMax cloud TTS (best quality, requires MINIMAX_API_KEY)
       #   piper   - Local Piper TTS (offline, lower quality, free)
