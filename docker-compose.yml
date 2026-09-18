@@ -134,6 +134,13 @@ services:
       dockerfile: Dockerfile.backend
     container_name: twin-backend
     restart: unless-stopped
+    # Explicit env_file directive — guarantees .env gets loaded even if
+    # variable substitution in the `environment:` block misbehaves on
+    # Windows (CRLF line endings, hidden chars, etc). If .env doesn't
+    # exist when docker compose runs, this will fail loudly instead of
+    # silently skipping.
+    env_file:
+      - .env
     depends_on:
       postgres:
         condition: service_healthy
@@ -160,8 +167,8 @@ services:
       #   OLLAMA_MODEL=dolphin-mistral:7b-q4_K_M     (3.8GB VRAM, very chatty)
       OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-qwen2.5:7b-instruct-q4_K_M}
       # Chat mode. Options: persona (default) | raw
-      # Hardcoded for testing — variable substitution not picking up from .env
-      CHAT_MODE: "raw"
+      # Variable substitution from .env, with 'persona' as the default.
+      CHAT_MODE: ${CHAT_MODE:-persona}
       # TTS provider. Options:
       #   minimax - MiniMax cloud TTS (best quality, requires MINIMAX_API_KEY)
       #   piper   - Local Piper TTS (offline, lower quality, free)
