@@ -265,17 +265,16 @@ class TelegramBot:
 
         if not user or not user.onboarding_completed:
             await update.effective_chat.send_message(
-                f"👋 Hi {user_tg.first_name}! I'm not set up yet.\n\n"
-                f"Open {self.settings.api_base_url.replace(':8000', ':3000')}/onboarding "
-                f"to create your twin. It takes about 5-8 minutes.",
+                f"hey {user_tg.first_name}! i don't think we've talked yet.\n\n"
+                f"go to {self.settings.api_base_url.replace(':8000', ':3000')}/onboarding "
+                f"and set me up. takes a few minutes.",
                 parse_mode=ParseMode.MARKDOWN,
             )
             return
 
         await update.effective_chat.send_message(
-            f"👋 Welcome back, {user_tg.first_name}!\n\n"
-            f"Your twin is ready. Send me a voice message to start talking.\n\n"
-            f"Type /help anytime to see what I can do.",
+            f"hey {user_tg.first_name}, good to hear from you.\n\n"
+            f"send me a voice note whenever. /help if you want options.",
         )
 
     async def _cmd_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
