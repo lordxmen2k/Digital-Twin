@@ -209,9 +209,10 @@ class PiperTTS:
         voice = self._get_voice(voice_id)
         import io
         wav_buf = io.BytesIO()
-        with voice.synthesize(text, wav_buf) as stream:
-            for _ in stream:
-                pass
+        # voice.synthesize is a generator that yields audio chunks and
+        # writes them into wav_buf. Iterate through to consume it.
+        for _ in voice.synthesize(text, wav_buf):
+            pass
         return wav_buf.getvalue()
 
     async def synthesize_cached(
