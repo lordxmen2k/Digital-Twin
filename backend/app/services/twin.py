@@ -377,10 +377,15 @@ class TwinService:
                 logger.warning("image_gen_failed_in_turn", error=str(e))
                 generated_image = None
 
-        # Synthesize to audio
+        # Synthesize to audio. Voice ID depends on the active TTS provider
+        # — each provider has its own voice catalog. resolve_voice_for_provider
+        # picks the right one for the current TTS_PROVIDER setting.
+        from app.services.tts import resolve_voice_for_provider
+
+        active_voice_id, _ = resolve_voice_for_provider(twin, self.tts.provider)
         audio = await self.tts.synthesize(
             text=twin_text,
-            voice_id=twin.current_voice_id,
+            voice_id=active_voice_id,
         )
 
         # Persist the turn
@@ -391,7 +396,7 @@ class TwinService:
             user_audio_duration_s=user_audio_duration_s,
             user_audio_was_voice=is_voice,
             twin_text=twin_text,
-            twin_voice_id=twin.current_voice_id,
+            twin_voice_id=active_voice_id,
         )
         db.add(turn)
         await db.flush()  # Get the turn.id for memory references

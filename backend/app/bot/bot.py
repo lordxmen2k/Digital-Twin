@@ -762,6 +762,23 @@ class TelegramBot:
                 if not user:
                     return
                 twin = (await db.execute(select(Twin).where(Twin.user_id == user.id))).scalar_one()
+                # Write to the per-provider column based on the active TTS
+                # provider. This way switching providers keeps each voice saved.
+                from app.services.tts import get_tts
+                provider = get_tts().provider
+                if provider == "piper":
+                    twin.piper_voice_id = voice_id
+                    twin.piper_voice_name = voice_name
+                elif provider == "minimax":
+                    twin.minimax_voice_id = voice_id
+                    twin.minimax_voice_name = voice_name
+                else:
+                    # auto: write to both so either path uses this voice
+                    twin.piper_voice_id = voice_id
+                    twin.piper_voice_name = voice_name
+                    twin.minimax_voice_id = voice_id
+                    twin.minimax_voice_name = voice_name
+                # Also update legacy column for backward compat
                 twin.current_voice_id = voice_id
                 twin.current_voice_name = voice_name
                 await db.commit()

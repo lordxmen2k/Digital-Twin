@@ -337,11 +337,18 @@ async def regenerate_persona(
 async def get_voice(user: User = Depends(get_current_user_from_access_token)):
     if not user.twin:
         raise HTTPException(404, "No twin yet")
+    from app.services.tts import get_tts, resolve_voice_for_provider
+
+    tts = get_tts()
+    # Return the voice for the currently active provider
+    active_voice_id, active_voice_name = resolve_voice_for_provider(
+        user.twin, tts.provider
+    )
     return VoiceResponse(
-        current_voice_id=user.twin.current_voice_id,
-        current_voice_name=user.twin.current_voice_name,
+        current_voice_id=active_voice_id,
+        current_voice_name=active_voice_name,
         default_voice_id=user.twin.default_voice_id,
-        available_voices=get_settings().curated_voices,
+        available_voices=tts.list_voices(),
     )
 
 
@@ -353,14 +360,37 @@ async def update_voice(
 ):
     if not user.twin:
         raise HTTPException(404, "No twin yet")
-    # Validate voice_id
-    valid_ids = {v["id"] for v in get_settings().curated_voices}
+    # Validate voice_id against the active provider's catalog
+    from app.services.tts import get_tts
+
+    tts = get_tts()
+    valid_ids = {v["id"] for v in tts.list_voices()}
     if req.voice_id not in valid_ids:
-        raise HTTPException(400, f"Unknown voice_id: {req.voice_id}")
+        raise HTTPException(400, f"Unknown voice_id for provider {tts.provider}: {req.voice_id}")
+    # Write to the per-provider column based on active TTS_PROVIDER
+    # so switching providers preserves the user's voice choice.
+    if tts.provider == "piper":
+        user.twin.piper_voice_id = req.voice_id
+        user.twin.piper_voice_name = req.voice_name
+    elif tts.provider == "minimax":
+        user.twin.minimax_voice_id = req.voice_id
+        user.twin.minimax_voice_name = req.voice_name
+    else:
+        # auto: write to both
+        user.twin.piper_voice_id = req.voice_id
+        user.twin.piper_voice_name = req.voice_name
+        user.twin.minimax_voice_id = req.voice_id
+        user.twin.minimax_voice_name = req.voice_name
+    # Legacy column for backward compat
     user.twin.current_voice_id = req.voice_id
     user.twin.current_voice_name = req.voice_name
     await db.commit()
-    logger.info("voice_changed", user_id=str(user.id), voice=req.voice_id)
+    logger.info(
+        "voice_changed",
+        user_id=str(user.id),
+        voice=req.voice_id,
+        provider=tts.provider,
+    )
     return await get_voice(user)
 
 

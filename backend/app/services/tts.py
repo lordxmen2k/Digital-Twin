@@ -121,3 +121,49 @@ def get_tts() -> UnifiedTTS:
     if _tts is None:
         _tts = UnifiedTTS()
     return _tts
+
+
+# ── Provider voice defaults (used when user hasn't picked yet) ───────────────
+# These match the first voice in each provider's catalog so new users get
+# a working voice immediately.
+DEFAULT_VOICES = {
+    "piper": ("en_US-amy-medium", "Amy (US, female, friendly)"),
+    "minimax": ("English_Trustworth_Man", "Trustworthy Man"),
+}
+
+
+def resolve_voice_for_provider(twin, provider: str) -> tuple[str, str]:
+    """Return (voice_id, voice_name) to use for the given provider.
+
+    Looks at the twin's per-provider column first. Falls back to the
+    default voice for that provider if the column is NULL. Falls back
+    to the twin's current_voice_id (legacy) if even that's missing.
+
+    Args:
+        twin: a Twin ORM instance (any attribute access works)
+        provider: 'piper' or 'minimax'
+
+    Returns:
+        (voice_id, voice_name) tuple
+    """
+    # 1. Try per-provider column
+    if provider == "piper":
+        voice_id = getattr(twin, "piper_voice_id", None)
+        voice_name = getattr(twin, "piper_voice_name", None)
+    elif provider == "minimax":
+        voice_id = getattr(twin, "minimax_voice_id", None)
+        voice_name = getattr(twin, "minimax_voice_name", None)
+    else:
+        voice_id = None
+        voice_name = None
+
+    if voice_id:
+        return voice_id, voice_name or voice_id
+
+    # 2. Fall back to per-provider default
+    if provider in DEFAULT_VOICES:
+        return DEFAULT_VOICES[provider]
+
+    # 3. Last resort: legacy current_voice_id (probably a MiniMax ID)
+    return getattr(twin, "current_voice_id", DEFAULT_VOICES["piper"][0]), \
+           getattr(twin, "current_voice_name", DEFAULT_VOICES["piper"][1])

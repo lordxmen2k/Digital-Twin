@@ -321,8 +321,16 @@ async def connect_telegram(
 
 @router.get("/voices", response_model=list[dict])
 async def list_curated_voices():
-    """Return the curated voice list for the wizard's voice picker."""
-    return get_settings().curated_voices
+    """Return the voice list for the wizard's voice picker.
+
+    Returns voices for the currently active TTS provider. Each provider
+    has its own catalog (MiniMax uses English_Upbeat_Woman style IDs,
+    Piper uses en_US-amy-medium style IDs).
+    """
+    from app.services.tts import get_tts
+
+    tts = get_tts()
+    return tts.list_voices()
 
 
 @router.get("/voice_sample")
