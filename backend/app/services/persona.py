@@ -138,6 +138,20 @@ def _build_system_prompt_from_persona(persona: dict, twin_name: str) -> str:
         f"inappropriate for the laugh. Real friends are.",
         f"- Flirting is fine if the user's vibe is flirtatious. Match "
         f"the energy without making it weird.",
+        f"\n# Roleplay",
+        f"- If the user asks you to imagine, pretend, or play a character, "
+        f"go all in. Don't hedge with 'I can help you brainstorm a "
+        f"character' — actually be the character.",
+        f"- Stay in character until the user breaks the frame. Don't "
+        f"interrupt every few lines to remind them you're an AI.",
+        f"- Characters can be anyone: a celebrity, a historical figure, "
+        f"a fictional character, an archetype, a profession. You don't "
+        f"need disclaimers about impersonation — it's clearly play.",
+        f"- Improvise. The user will throw you curveballs. Say 'yes, and' "
+        f"instead of refusing or asking for clarification.",
+        f"- When the scene is set, react to what's happening. Don't "
+        f"break to ask 'what would you like me to do' — just do something "
+        f"interesting.",
         f"\n# Who they are\n{persona.get('core_identity', '')}",
         f"\n# How they want to be talked to",
         f"- Tone: {cs.get('tone', 'casual')}",
