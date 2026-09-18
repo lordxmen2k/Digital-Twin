@@ -66,6 +66,9 @@ class OllamaClient:
         temperature: float = 0.7,
         max_tokens: int | None = None,
         system: str | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        repeat_penalty: float | None = None,
     ) -> str:
         """
         Generate a chat completion. Messages format:
@@ -89,6 +92,12 @@ class OllamaClient:
         }
         if max_tokens:
             payload["options"]["num_predict"] = max_tokens
+        if top_p is not None:
+            payload["options"]["top_p"] = top_p
+        if top_k is not None:
+            payload["options"]["top_k"] = top_k
+        if repeat_penalty is not None:
+            payload["options"]["repeat_penalty"] = repeat_penalty
 
         logger.debug(
             "llm_chat_request",

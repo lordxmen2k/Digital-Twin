@@ -319,8 +319,15 @@ class TwinService:
         twin_text = await self.llm.chat(
             messages=messages,
             system=full_system,
-            temperature=0.8,  # Conversational, a bit of variety
-            max_tokens=200,  # Voice messages should be concise
+            # Higher temperature = more variety, less "safe assistant" mode.
+            # 0.9 keeps things coherent while allowing real personality.
+            # For very chatty models (Dolphin) bump to 1.0; for serious
+            # models (Qwen-Instruct) keep at 0.7.
+            temperature=0.9,
+            top_p=0.92,           # nucleus sampling — keeps responses on-topic
+            top_k=60,             # limits to top 60 tokens, reduces weirdness
+            repeat_penalty=1.15,  # discourage repeating the same phrases
+            max_tokens=200,       # Voice messages should be concise
         )
 
         # ── v1.1: If user asked for an image, generate it ──
