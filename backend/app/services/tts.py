@@ -12,6 +12,7 @@ interface and registering here.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import structlog
@@ -19,6 +20,42 @@ import structlog
 from app.core.config import get_settings
 
 logger = structlog.get_logger(__name__)
+
+
+def clean_for_tts(text: str) -> str:
+    """Strip markdown and other TTS-hostile formatting from text.
+
+    LLMs (especially chatty ones like Dolphin-Mistral) often wrap
+    output in markdown: **bold**, *italic*, `code`, [links](url),
+    etc. TTS engines read these literally as "asterisk asterisk
+    bold asterisk asterisk" which sounds awful.
+
+    This strips:
+      - **bold** and *italic* markers (keep the inner text)
+      - `code` markers (keep inner text)
+      - [link text](url) -> link text
+      - # headers -> text
+      - bullet markers (* at line start)
+      - emoji-as-asterisk (e.g., *shrug* -> shrug)
+    """
+    if not text:
+        return text
+
+    # Remove **bold** -> inner text (greedy on **)
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    # Remove *italic* -> inner text (non-greedy, single asterisks not in word)
+    text = re.sub(r"(?<!\w)\*([^*\n]+?)\*(?!\w)", r"\1", text)
+    # Remove `code` -> inner text
+    text = re.sub(r"`([^`]+?)`", r"\1", text)
+    # Convert [text](url) to text
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    # Remove leading # headers
+    text = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
+    # Remove leading bullet markers (- or * or + at line start)
+    text = re.sub(r"^[\s]*[-*+]\s+", "", text, flags=re.MULTILINE)
+    # Collapse multiple newlines into one pause
+    text = re.sub(r"\n{3,}", ".\n\n", text)
+    return text.strip()
 
 
 class UnifiedTTS:
@@ -57,6 +94,10 @@ class UnifiedTTS:
 
     async def synthesize(self, text: str, voice_id: str, **kwargs: Any) -> bytes:
         """Synthesize text to audio bytes. Returns WAV (Piper) or MP3 (MiniMax)."""
+        # Strip markdown before sending to TTS — engines read "*word*"
+        # literally as "asterisk word asterisk".
+        text = clean_for_tts(text)
+
         if self._provider == "piper":
             return await self._get_piper().synthesize(text, voice_id, **kwargs)
 
