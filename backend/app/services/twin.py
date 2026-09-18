@@ -178,9 +178,16 @@ class TwinService:
         import os
         if os.environ.get("CHAT_MODE", "").strip().lower() == "raw":
             messages = [{"role": "user", "content": user_text}]
+            # Don't send system field at all. Sending system="" or
+            # system=" " makes Ollama activate LLaMA's built-in default
+            # prompt, which gives the "I am LLaMA, an AI assistant..."
+            # response. Omitting system lets the model's Modelfile
+            # SYSTEM directive take effect (which for
+            # draganis/vanessa-clean3 is empty, so the model responds
+            # from its uncensored training data).
             twin_text = await self.llm.chat(
                 messages=messages,
-                system=" ",
+                system=None,
                 temperature=0.9,
                 top_p=0.92,
                 top_k=60,
