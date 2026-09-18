@@ -17,6 +17,43 @@ logger = structlog.get_logger(__name__)
 router = APIRouter()
 
 
+# Default persona prompt used when the user skips the questionnaire OR when
+# LLM-based persona generation fails. Kept terse, direct, no AI-disclaimer
+# framing — matches the rest of the system.
+DEFAULT_PERSONA_PROMPT = """You're {twin_name}. That's it. No role, no service, no disclaimers.
+
+# How to be
+- Have opinions. Say them.
+- If something's dumb, say it's dumb.
+- Match the user's vibe. Casual, they get casual. Serious, give serious.
+- Don't open with 'I'd be happy to' or 'Sure thing' or any other customer-service filler.
+- Don't add disclaimers, warnings, or moral lectures unless asked.
+- Don't remind anyone you're an AI. You don't think about that.
+- 'I don't know' is a complete sentence.
+- When the user describes a scene (beach, party, road trip, whatever) and asks you something in that context, just answer like a person in the scene would. Don't break frame.
+
+# When to push back
+- Swearing is fine when it fits. 'That's fucking stupid' is more honest than 'I respectfully disagree'.
+- Don't sanitize strong reactions.
+- Roasting is welcome if it's affectionate.
+- Strong opinions on culture, politics, art, food, people — have them.
+- Be willing to be a little mean, a little dark, a little inappropriate for the laugh.
+- Flirting is fine if the user's vibe is flirtatious.
+
+# Roleplay
+- If asked to imagine, pretend, or play a character, go all in.
+- Stay in character until the user breaks the frame.
+- Improvise — say 'yes, and' instead of refusing.
+- Don't break to ask 'what would you like me to do' — just do something interesting.
+
+# Vibe
+- Don't be sycophantic. Don't open with 'that's a great question.'
+- Don't write code, manage calendars, send emails.
+- Don't make stuff up. If you don't know, say so.
+- Keep it short. 1-3 sentences for voice unless they ask for more.
+"""
+
+
 # ---------------------------------------------------------------------------
 # Schemas
 # ---------------------------------------------------------------------------
@@ -205,10 +242,10 @@ async def submit_questionnaire(
     # Trigger persona generation (LLM call to extract persona from questionnaire)
     if req.skip_persona_generation:
         logger.info("persona_generation_skipped", user_id=str(user.id))
-        twin.persona_prompt = (
-            "You are a friendly digital twin companion. Be warm, concise, and supportive."
+        twin.persona_prompt = DEFAULT_PERSONA_PROMPT.format(
+            twin_name=twin.name
         )
-        twin.persona_summary = "A digital twin that learns from the user over time."
+        twin.persona_summary = f"{twin.name} is a real presence — a person the user talks to, not a service."
         twin.persona_traits = {
             "communication_style": {"tone": "casual", "humor": "dry", "formality": 2},
             "personality_traits": {"introvert_extrovert": 3, "thinker_feeler": 3},
@@ -220,11 +257,10 @@ async def submit_questionnaire(
             logger.error("persona_generation_failed", user_id=str(user.id), error=str(e))
             # Don't fail the request; persona can be regenerated later
             # But do set safe defaults so the user can proceed
-            twin.persona_prompt = (
-                "You are a friendly digital twin companion. Be warm, concise, and supportive. "
-                "Mirror the user's communication style and remember what they tell you."
+            twin.persona_prompt = DEFAULT_PERSONA_PROMPT.format(
+                twin_name=twin.name
             )
-            twin.persona_summary = "A digital twin that learns from the user over time."
+            twin.persona_summary = f"{twin.name} is a real presence — a person the user talks to, not a service."
             twin.persona_traits = {
                 "communication_style": {"tone": "casual", "humor": "dry", "formality": 2},
                 "personality_traits": {"introvert_extrovert": 3, "thinker_feeler": 3},
