@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     ollama_embed_model: str = "bge-large"
     ollama_timeout: int = 60
 
+    # Chat mode — "persona" (default, uses persona_prompt + memory +
+    # search context) or "raw" (bypasses all of that, just current
+    # conversation history goes to the model — like `ollama run`).
+    chat_mode: Literal["persona", "raw"] = "persona"
+
     # Whisper (local ASR)
     # Whisper STT model. Options (small → large):
     #   tiny    - 75MB,  fastest,   ~30% WER

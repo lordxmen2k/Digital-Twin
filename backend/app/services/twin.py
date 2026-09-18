@@ -179,22 +179,33 @@ class TwinService:
         # Get or create conversation
         conversation = await self.get_or_create_conversation(db, user)
 
+        # ── Raw mode: bypass persona, memory, search, modes, image-understanding ──
+        # Just sends the current conversation history to the model with no
+        # system prompt. Like `ollama run` — pure model-to-model chat.
+        # Use this for testing the model itself without any wrapping.
+        from app.core.config import get_settings
+        chat_mode = get_settings().chat_mode
+
         # Build context — fall back to the same direct persona used at
         # onboarding, NOT the corporate "friendly AI companion" boilerplate.
-        base_prompt = twin.persona_prompt
-        if not base_prompt or "friendly AI companion" in base_prompt or "digital twin" in base_prompt.lower():
-            from app.api.onboarding import DEFAULT_PERSONA_PROMPT
-            base_prompt = DEFAULT_PERSONA_PROMPT.format(
-                twin_name=twin.name or "friend"
-            )
-            # Persist the upgraded prompt so we don't re-fallback next turn
-            twin.persona_prompt = base_prompt
-            await db.commit()
-        # v3.2.0: append the persona-mode modifier (if any). The base
-        # prompt is preserved verbatim; the mode adds tone guidance
-        # on top. See services/persona_modes.py for the rules.
-        from app.services.persona_modes import build_system_prompt
-        system_prompt = build_system_prompt(base_prompt, twin.persona_mode)
+        # In raw mode, skip this entirely — no system prompt at all.
+        if chat_mode != "raw":
+            base_prompt = twin.persona_prompt
+            if not base_prompt or "friendly AI companion" in base_prompt or "digital twin" in base_prompt.lower():
+                from app.api.onboarding import DEFAULT_PERSONA_PROMPT
+                base_prompt = DEFAULT_PERSONA_PROMPT.format(
+                    twin_name=twin.name or "friend"
+                )
+                # Persist the upgraded prompt so we don't re-fallback next turn
+                twin.persona_prompt = base_prompt
+                await db.commit()
+            # v3.2.0: append the persona-mode modifier (if any). The base
+            # prompt is preserved verbatim; the mode adds tone guidance
+            # on top. See services/persona_modes.py for the rules.
+            from app.services.persona_modes import build_system_prompt
+            system_prompt = build_system_prompt(base_prompt, twin.persona_mode)
+        else:
+            system_prompt = ""
 
         # ── v1.1: If user sent an image, analyze it first ──
         image_description: str | None = None
@@ -230,13 +241,15 @@ class TwinService:
                 f"User message about the image: {user_text or '(no text — just the image)'}"
             )
 
-        # Recall relevant memories
-        memory_context = await self.memory.get_relevant_context(db, user.id, effective_user_text)
+        # Recall relevant memories (skip in raw mode)
+        memory_context = ""
+        if chat_mode != "raw":
+            memory_context = await self.memory.get_relevant_context(db, user.id, effective_user_text)
 
-        # Web search if needed
+        # Web search if needed (skip in raw mode)
         search_context = ""
         web_search_used = False
-        if self._needs_search(effective_user_text):
+        if chat_mode != "raw" and self._needs_search(effective_user_text):
             search_context = await self.search.search_summary(effective_user_text, max_results=3)
             web_search_used = bool(search_context)
 
