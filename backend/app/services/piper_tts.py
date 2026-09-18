@@ -208,11 +208,12 @@ class PiperTTS:
     def _synthesize_sync(self, text: str, voice_id: str) -> bytes:
         voice = self._get_voice(voice_id)
         import io
+        import wave
+        # Piper's synthesize_wav expects a wave.Wave_write object (file-like).
+        # Use BytesIO + wave.open to write to memory and read back as bytes.
         wav_buf = io.BytesIO()
-        # voice.synthesize is a generator that yields audio chunks and
-        # writes them into wav_buf. Iterate through to consume it.
-        for _ in voice.synthesize(text, wav_buf):
-            pass
+        with wave.open(wav_buf, "wb") as wav_file:
+            voice.synthesize_wav(text, wav_file)
         return wav_buf.getvalue()
 
     async def synthesize_cached(
