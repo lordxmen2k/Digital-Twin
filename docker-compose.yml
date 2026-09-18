@@ -163,7 +163,7 @@ services:
       #   minimax - MiniMax cloud TTS (best quality, requires MINIMAX_API_KEY)
       #   piper   - Local Piper TTS (offline, lower quality, free)
       #   auto    - Try MiniMax first, fall back to Piper on error
-      TTS_PROVIDER: ${TTS_PROVIDER:-minimax}
+      TTS_PROVIDER: ${TTS_PROVIDER:-piper}
       # HuggingFace cache (Whisper model downloads). Keep under /home/app so
       # the non-root user owns it; faster-whisper defaults to ~/.cache/huggingface.
       HF_HOME: /home/app/.cache/huggingface
