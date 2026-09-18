@@ -179,8 +179,17 @@ class TwinService:
         # Get or create conversation
         conversation = await self.get_or_create_conversation(db, user)
 
-        # Build context
-        base_prompt = twin.persona_prompt or "You are a friendly AI companion."
+        # Build context — fall back to the same direct persona used at
+        # onboarding, NOT the corporate "friendly AI companion" boilerplate.
+        base_prompt = twin.persona_prompt
+        if not base_prompt or "friendly AI companion" in base_prompt or "digital twin" in base_prompt.lower():
+            from app.api.onboarding import DEFAULT_PERSONA_PROMPT
+            base_prompt = DEFAULT_PERSONA_PROMPT.format(
+                twin_name=twin.name or "friend"
+            )
+            # Persist the upgraded prompt so we don't re-fallback next turn
+            twin.persona_prompt = base_prompt
+            await db.commit()
         # v3.2.0: append the persona-mode modifier (if any). The base
         # prompt is preserved verbatim; the mode adds tone guidance
         # on top. See services/persona_modes.py for the rules.
