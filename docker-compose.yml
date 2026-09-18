@@ -159,6 +159,11 @@ services:
       #   OLLAMA_MODEL=mistral-nemo:12b-instruct-q4_K_M (7GB VRAM, more personality)
       #   OLLAMA_MODEL=dolphin-mistral:7b-q4_K_M     (3.8GB VRAM, very chatty)
       OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-qwen2.5:7b-instruct-q4_K_M}
+      # TTS provider. Options:
+      #   minimax - MiniMax cloud TTS (best quality, requires MINIMAX_API_KEY)
+      #   piper   - Local Piper TTS (offline, lower quality, free)
+      #   auto    - Try MiniMax first, fall back to Piper on error
+      TTS_PROVIDER: ${TTS_PROVIDER:-minimax}
       # HuggingFace cache (Whisper model downloads). Keep under /home/app so
       # the non-root user owns it; faster-whisper defaults to ~/.cache/huggingface.
       HF_HOME: /home/app/.cache/huggingface

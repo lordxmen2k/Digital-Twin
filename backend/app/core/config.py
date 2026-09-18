@@ -62,10 +62,21 @@ class Settings(BaseSettings):
     ollama_timeout: int = 60
 
     # Whisper (local ASR)
-    whisper_model: str = "large-v3"  # faster-whisper model name
+    # Whisper STT model. Options (small → large):
+    #   tiny    - 75MB,  fastest,   ~30% WER
+    #   base    - 150MB, fast,      ~20% WER
+    #   small   - 500MB, medium,    ~15% WER
+    #   medium  - 1.5GB, slow,      ~10% WER
+    #   large-v3- 3GB,   slowest,   ~7% WER (best quality)
+    # Default: base — good quality/speed balance for dev.
+    # Override with WHISPER_MODEL=large-v3 in production.
+    whisper_model: str = "base"
     whisper_device: str = "cpu"  # "cpu" or "cuda"
     whisper_compute_type: str = "int8"  # "int8", "float16", "float32"
     whisper_cache_dir: Path = Path("./.cache/whisper")
+    # Timeout (seconds) for first-time model download from HuggingFace.
+    # Subsequent loads are instant from local cache.
+    whisper_download_timeout_s: int = 300
 
     # SearXNG (local web search)
     searxng_url: str = "http://localhost:8888"
@@ -97,6 +108,21 @@ class Settings(BaseSettings):
     # ── MiniMax image understanding / vision (v1.1+) ──
     minimax_vlm_url: str = "https://api.minimax.io/v1/coding_plan/vlm"
     minimax_vlm_model: str = "MiniMax-VL-01"  # Or "MiniMax-M3" for M3 series
+
+    # ── TTS provider selection ──
+    # Which TTS backend to use. Options:
+    #   minimax - MiniMax cloud TTS (best quality, requires MINIMAX_API_KEY)
+    #   piper   - Local Piper TTS (offline, lower quality, free)
+    #   auto    - Try MiniMax first, fall back to Piper if unavailable
+    # Default: minimax (existing behavior)
+    tts_provider: str = "minimax"
+
+    # Piper TTS config (only used when tts_provider is "piper" or "auto" fallback)
+    piper_model_dir: Path = Path("./.cache/piper")
+    piper_default_voice: str = "en_US-ryan-high"  # male, expressive, high quality
+    piper_length_scale: float = 1.0  # >1 slower, <1 faster
+    piper_noise_scale: float = 0.667  # expressiveness
+    piper_noise_w_scale: float = 0.8  # phoneme break variability
 
     # Curated voice list (the reliable ones from the audit)
     curated_voices: list[dict] = Field(

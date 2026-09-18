@@ -34,7 +34,7 @@ from app.services.llm import OllamaClient
 from app.services.memory import MemoryService
 from app.services.persona import PersonaService
 from app.services.search import SearchService
-from app.services.voice_out import TTSService
+from app.services.tts import UnifiedTTS as TTSService  # backward-compat alias
 
 logger = structlog.get_logger(__name__)
 

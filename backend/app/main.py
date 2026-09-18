@@ -13,7 +13,7 @@ from app.services.llm import OllamaClient
 from app.services.memory import MemoryService
 from app.services.persona import PersonaService
 from app.services.search import SearchService
-from app.services.voice_out import TTSService
+from app.services.tts import get_tts
 
 logger = structlog.get_logger(__name__)
 
@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
     # Initialize services
     app.state.llm = OllamaClient()
     await app.state.llm.__aenter__()
-    app.state.tts = TTSService()
+    app.state.tts = get_tts()
     app.state.search = SearchService()
     app.state.persona = PersonaService(app.state.llm)
     app.state.memory = MemoryService(app.state.llm)
@@ -244,7 +244,7 @@ def create_app() -> FastAPI:
         return {
             "ollama": "ok" if llm_ok else "degraded",
             "searxng": "ok" if search_ok else "degraded",
-            "tts": "ok (MiniMax API key configured)" if request.app.state.tts.api_key else "degraded (no API key)",
+            "tts": f"ok (provider={request.app.state.tts.provider})",
             "image_generation": "ok" if image_gen_ok else "degraded (no API key)",
             "image_understanding": "ok" if image_understand_ok else "degraded (no API key)",
             "whisper": "ok (lazy-loaded on first request)",
