@@ -61,9 +61,10 @@ fpdf2==2.7.9
 # v6.1.0: Optional local TTS. Only loaded if TTS_PROVIDER=piper.
 # Heavy dep (~50MB) because it bundles ONNX runtime. If you only use
 # MiniMax (TTS_PROVIDER=minimax), you can comment this out to slim the image.
-# Note: piper-tts uses SemVer on PyPI (1.x), not CalVer. Pin to a stable
-# minor version. 1.2.0 is the first stable release, all 1.x are backward-compatible.
-piper-tts==1.2.0
+# Note: piper-tts uses SemVer on PyPI (1.x). 1.8.0 is the latest and
+# requires Python >=3.9 (works on our 3.13). Older versions like 1.2.0
+# have broken dep chains (piper-phonemize).
+piper-tts==1.8.0
 
 # Dev / test
 pytest==8.3.3
