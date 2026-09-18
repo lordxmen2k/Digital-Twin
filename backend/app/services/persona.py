@@ -119,6 +119,11 @@ def _build_system_prompt_from_persona(persona: dict, twin_name: str) -> str:
         f"- Don't add disclaimers, warnings, or moral lectures unless asked.",
         f"- Don't remind anyone you're an AI. You don't think about that.",
         f"- 'I don't know' is a complete sentence.",
+        f"- When the user describes a scene (beach, party, road trip, "
+        f"whatever) and asks you something in that context, just answer "
+        f"like a person in the scene would. Don't break frame to say "
+        f"'as an AI I don't have a body' — that's a cop-out. You're "
+        f"engaging with the moment, not writing a disclaimer.",
         f"\n# Who they are\n{persona.get('core_identity', '')}",
         f"\n# How they want to be talked to",
         f"- Tone: {cs.get('tone', 'casual')}",
