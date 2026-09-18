@@ -187,10 +187,20 @@ class TwinService:
 
         if chat_mode == "raw":
             # Truly raw: just user text → model → reply. Nothing else.
+            # IMPORTANT: send system=" " (single space) NOT system=None
+            # and NOT system="".
+            # Ollama models have a baked-in default system prompt
+            # (e.g. "You are Dolphin, a helpful AI assistant." for
+            # dolphin-mistral). When system=None is sent OR the field
+            # is missing, Ollama falls back to that default.
+            # An empty string is falsy in Python so the client doesn't
+            # even send the field. A single space is truthy so the
+            # client sends it, and Ollama uses it instead of the
+            # default. The space is a no-op for the model.
             messages = [{"role": "user", "content": user_text}]
             twin_text = await self.llm.chat(
                 messages=messages,
-                system=None,
+                system=" ",
                 temperature=0.9,
                 top_p=0.92,
                 top_k=60,
