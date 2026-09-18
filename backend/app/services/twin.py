@@ -207,15 +207,38 @@ class TwinService:
                 pass
             conversation.message_count += 1
             await db.commit()
+
+            # Synthesize audio so Telegram gets a voice reply, not text-only.
+            # Use the user's selected voice if they have one, else default.
+            audio = None
+            active_voice_id = None
+            try:
+                # Look up twin for voice resolution
+                twin_stmt_local = select(Twin).where(Twin.user_id == user.id)
+                twin_local = (await db.execute(twin_stmt_local)).scalar_one_or_none()
+                if twin_local and self.tts:
+                    from app.services.voice_resolver import resolve_voice_for_provider
+                    active_voice_id, _ = resolve_voice_for_provider(
+                        twin_local, self.tts.provider
+                    )
+                    audio = await self.tts.synthesize(
+                        text=twin_text,
+                        voice_id=active_voice_id,
+                    )
+            except Exception as e:
+                logger.warning("raw_mode_tts_failed", error=str(e))
+                audio = None
+
             logger.info(
                 "raw_mode_reply",
                 user_id=str(user.id),
                 model=self.llm.llm_model,
                 response_len=len(twin_text),
+                audio_generated=audio is not None,
             )
             return TwinReply(
                 text=twin_text,
-                audio=None,
+                audio=audio,
                 conversation_id=conversation.id,
                 turn_id=turn.id,
                 memories_used=[],
