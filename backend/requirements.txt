@@ -58,6 +58,11 @@ apscheduler==3.10.4
 # Falls back to a plain-text PDF if not installed.
 fpdf2==2.7.9
 
+# v6.1.0: Optional local TTS. Only loaded if TTS_PROVIDER=piper.
+# Heavy dep (~50MB) because it bundles ONNX runtime. If you only use
+# MiniMax (TTS_PROVIDER=minimax), you can comment this out to slim the image.
+piper-tts==2024.3.0
+
 # Dev / test
 pytest==8.3.3
 pytest-asyncio==0.24.0
