@@ -318,13 +318,13 @@ class TwinService:
 
         # Recall relevant memories (skip in raw mode)
         memory_context = ""
-        if chat_mode != "raw":
+        if os.environ.get("CHAT_MODE", "").strip().lower() != "raw":
             memory_context = await self.memory.get_relevant_context(db, user.id, effective_user_text)
 
         # Web search if needed (skip in raw mode)
         search_context = ""
         web_search_used = False
-        if chat_mode != "raw" and self._needs_search(effective_user_text):
+        if os.environ.get("CHAT_MODE", "").strip().lower() != "raw" and self._needs_search(effective_user_text):
             search_context = await self.search.search_summary(effective_user_text, max_results=3)
             web_search_used = bool(search_context)
 
