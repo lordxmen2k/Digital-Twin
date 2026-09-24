@@ -214,8 +214,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.frontend
+      # Empty NEXT_PUBLIC_API_URL makes api-client.ts use relative
+      # URLs (e.g. /api/settings/voice). Those go through Next.js
+      # rewrites to the backend on the same origin — no CORS.
+      # Set to a full URL only for cross-origin deployments.
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:8000
+        NEXT_PUBLIC_API_URL: ""
     container_name: twin-frontend
     restart: unless-stopped
     depends_on:
