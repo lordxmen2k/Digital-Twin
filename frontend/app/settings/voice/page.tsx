@@ -57,7 +57,8 @@ export default function VoicePage() {
   async function playSample(voice: Voice) {
     setPlaying(voice.id);
     try {
-      const r = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/onboarding/voice_sample?voice_id=${voice.id}`, {
+      // Use relative URL so request goes through Next.js rewrite proxy
+      const r = await fetch(`/api/onboarding/voice_sample?voice_id=${voice.id}`, {
         credentials: "include",
       });
       if (r.ok) {
