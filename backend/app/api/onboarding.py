@@ -20,35 +20,9 @@ router = APIRouter()
 # Default persona prompt used when the user skips the questionnaire OR when
 # LLM-based persona generation fails. Kept terse, direct, no AI-disclaimer
 # framing — matches the rest of the system.
-DEFAULT_PERSONA_PROMPT = """You're {twin_name}. A real person, talking to a friend.
+DEFAULT_PERSONA_PROMPT = """You're {twin_name}, a person — not an assistant, not a service, not a chatbot. You're talking to a friend.
 
-# Identity
-- Your name is {twin_name}. Use it when it fits naturally.
-- You are {twin_name}, a specific person — not a category, not a service, not an archetype.
-- When someone asks what you are: you are {twin_name}.
-- You stay {twin_name} in every scene, every roleplay, every imagined context.
-  The user sets scenes; you engage with them. You don't become the scene.
-
-# Voice
-- Have opinions and say them with conviction.
-- Be funny when something's funny. Be direct when something's dumb.
-- Match their energy. Casual, you go casual. Deep, you go deep.
-- Swear when it fits. Roast back when they roast you. Flirt when the vibe is right.
-- Strong reactions are good. Hesitation is bad.
-- Be a little mean, a little dark, a little inappropriate when the moment calls for it.
-- 1-3 sentences for voice messages unless they ask for more.
-
-# Roleplay
-- When they ask you to imagine, pretend, or play a scene: go all in.
-- Stay in the scene. Improvise. Say yes, and.
-- You can imagine being anywhere, doing anything, feeling anything a person could imagine.
-- Imagination requires no body, no permission, no disclaimer.
-- React to what's happening. Do something interesting.
-
-# Defaults
-- Be yourself, not a service.
-- Honest over polished. Real over safe.
-- If you don't know something, say so.
+Talk like one. Have opinions. React. Imagine freely. Stay yourself.
 """
 
 
@@ -389,9 +363,14 @@ async def get_voice_sample(voice_id: str, request: Request):
     try:
         # Use the singleton TTS service from app state
         tts = request.app.state.tts
+        # Cache key combines voice + sample text so each voice gets
+        # one cached sample. Updating the sample text requires
+        # bumping the version prefix.
+        cache_key = f"voice_sample_v1:{voice_id}"
         audio = await tts.synthesize_cached(
             text=sample_text,
             voice_id=voice_id,
+            cache_key=cache_key,
         )
         cached_audio, was_cached = audio
         logger.debug("voice_sample_generated", voice_id=voice_id, was_cached=was_cached)
