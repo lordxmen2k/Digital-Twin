@@ -9,7 +9,11 @@
 //      CORS error because there was no response to verify headers on.
 //      Auto-retry with backoff makes those blips invisible to users.
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// Use relative URLs so requests go through Next.js rewrites
+// (which proxy to the backend on the same origin). This avoids
+// CORS issues entirely. NEXT_PUBLIC_API_URL is only used as a
+// fallback for true cross-origin deployments.
+const API = process.env.NEXT_PUBLIC_API_URL || "";
 
 // Retry config: 3 attempts (2 retries) with exponential backoff.
 // Tuned to absorb the typical Next.js dev-server busy windows:
