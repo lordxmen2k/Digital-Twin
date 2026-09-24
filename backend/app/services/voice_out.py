@@ -98,6 +98,15 @@ class TTSService:
             )
         # group_id is optional for the T2A API; only needed for some other endpoints
 
+    def list_voices(self) -> list[dict]:
+        """Return the curated MiniMax voice catalog.
+
+        Mirrors PiperTTS.list_voices() so UnifiedTTS.list_voices() can
+        delegate correctly. The catalog comes from settings.curated_voices
+        (a static list of well-tested MiniMax voice IDs with f0 metadata).
+        """
+        return list(self.curated_voices.values())
+
     # ------------------------------------------------------------------
     # Direct API call
     # ------------------------------------------------------------------
