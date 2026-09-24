@@ -31,7 +31,7 @@ export default function VoicePage() {
         const v = await api<VoiceConfig>("/api/settings/voice");
         setConfig(v);
       } catch (e: any) {
-        setError(e.message);
+        setError(e.message || "Failed to load voice settings");
       } finally {
         setLoading(false);
       }
@@ -48,7 +48,7 @@ export default function VoicePage() {
       });
       setConfig(v);
     } catch (e: any) {
-      setError(e.message);
+      setError(e.message || "Failed to save voice");
     } finally {
       setSaving(null);
     }
@@ -87,9 +87,20 @@ export default function VoicePage() {
     return (
       <div className="space-y-4">
         <h1 className="text-3xl font-bold">Voice</h1>
-        <p className="text-muted-foreground">
-          No twin yet. <a href="/onboarding" className="text-primary hover:underline">Create your twin</a> first.
-        </p>
+        {error ? (
+          <>
+            <p className="text-red-400 text-sm">
+              Couldn't load voice settings: {error}
+            </p>
+            <p className="text-muted-foreground text-sm">
+              Try refreshing the page. If the problem persists, log out and back in.
+            </p>
+          </>
+        ) : (
+          <p className="text-muted-foreground">
+            No twin yet. <a href="/onboarding" className="text-primary hover:underline">Create your twin</a> first.
+          </p>
+        )}
       </div>
     );
   }
