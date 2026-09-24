@@ -195,7 +195,6 @@ class TwinService:
             )
             # Persist the turn so conversation history stays consistent
             conversation = await self.get_or_create_conversation(db, user)
-            from app.db.models import Turn
             turn = Turn(
                 conversation_id=conversation.id,
                 user_id=user.id,
