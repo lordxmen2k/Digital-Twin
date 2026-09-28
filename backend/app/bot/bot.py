@@ -186,6 +186,8 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("settings", self._cmd_settings))
         self._app.add_handler(CommandHandler("upgrade", self._cmd_upgrade))
         self._app.add_handler(CommandHandler("image", self._cmd_image))
+        # v6.0.0: persona preset picker
+        self._app.add_handler(CommandHandler("persona", self._cmd_persona))
         # v2.1.0: look command
         self._app.add_handler(CommandHandler("look", cmd_look))
         # v2.2.0: video commands
@@ -219,6 +221,9 @@ class TelegramBot:
         )
         self._app.add_handler(
             CallbackQueryHandler(on_journal_callback, pattern=r"^journal_")
+        )
+        self._app.add_handler(
+            CallbackQueryHandler(self._on_persona_callback, pattern=r"^persona_set:")
         )
         self._app.add_handler(CallbackQueryHandler(self._on_callback))
 
@@ -745,6 +750,125 @@ class TelegramBot:
             await update.effective_chat.send_message(
                 "I generated the image but couldn't send it. Try again?"
             )
+
+    async def _cmd_persona(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Switch the twin to a curated persona preset.
+
+        Usage:
+            /persona              -> show picker with all presets
+            /persona spider-man   -> switch to Spider-Man persona + voice
+            /persona default      -> reset to your original persona
+        """
+        from app.services.persona_presets import get_preset, list_presets
+
+        user_tg = update.effective_user
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, user_tg.id)
+            if not user or not user.twin:
+                await update.effective_chat.send_message(
+                    "Finish onboarding first to use personas."
+                )
+                return
+
+            # If no args, show the picker
+            args = context.args or []
+            if not args:
+                presets = list_presets()
+                lines = ["*Pick a persona:*\n"]
+                # Curated list: skip 'default' in the picker (user already knows how to reset)
+                buttons = []
+                row: list = []
+                for p in presets:
+                    if p["slug"] == "default":
+                        continue
+                    lines.append(
+                        f"• /persona `{p['slug']}` — *{p['name']}*: {p['summary']}"
+                    )
+                    row.append(
+                        InlineKeyboardButton(
+                            p["name"],
+                            callback_data=f"persona_set:{p['slug']}",
+                        )
+                    )
+                    if len(row) == 2:
+                        buttons.append(row)
+                        row = []
+                if row:
+                    buttons.append(row)
+                buttons.append(
+                    [InlineKeyboardButton("↩ Reset to default", callback_data="persona_set:default")]
+                )
+                await update.effective_chat.send_message(
+                    "\n".join(lines) + "\n\n_Tap a button or type the slug._",
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=InlineKeyboardMarkup(buttons),
+                )
+                return
+
+            # Switch to the requested preset
+            slug = args[0].lower().strip()
+            preset = get_preset(slug)
+            if preset is None:
+                available = ", ".join(p["slug"] for p in list_presets() if p["slug"] != "default")
+                await update.effective_chat.send_message(
+                    f"Unknown persona '{slug}'.\n\nAvailable: {available}"
+                )
+                return
+
+            await self._apply_persona_preset(user, preset, db)
+            voice_note = ""
+            if preset["voice_hint"]:
+                voice_note = f"\n🎙 Voice set to *{preset['voice_hint']}*"
+            await update.effective_chat.send_message(
+                f"Switched to *{preset['name']}*. Talk to me.{voice_note}",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+
+    async def _apply_persona_preset(self, user, preset: dict, db: AsyncSessionLocal) -> None:
+        """Apply a persona preset to the user's twin and persist."""
+        if preset["persona_prompt"] is not None:
+            user.twin.persona_prompt = preset["persona_prompt"]
+        user.twin.persona_summary = preset["summary"]
+        if preset["voice_hint"]:
+            from app.services.tts import get_tts
+            tts = get_tts()
+            provider = tts.provider
+            if provider == "minimax":
+                user.twin.minimax_voice_id = preset["voice_hint"]
+                user.twin.minimax_voice_name = preset["voice_hint"]
+            elif provider == "piper":
+                user.twin.piper_voice_id = preset["voice_hint"]
+                user.twin.piper_voice_name = preset["voice_hint"]
+            user.twin.current_voice_id = preset["voice_hint"]
+            user.twin.current_voice_name = preset["voice_hint"]
+        await db.commit()
+
+    async def _on_persona_callback(self, update, context) -> None:
+        """Handle inline-button persona selection from the /persona picker."""
+        from app.services.persona_presets import get_preset
+        query = update.callback_query
+        await query.answer()
+        data = query.data or ""
+        if not data.startswith("persona_set:"):
+            return
+        slug = data.split(":", 1)[1]
+        preset = get_preset(slug)
+        if preset is None:
+            await query.message.reply_text(f"Unknown persona '{slug}'.")
+            return
+        async with AsyncSessionLocal() as db:
+            user = await self._get_user(db, query.from_user.id)
+            if not user or not user.twin:
+                await query.message.reply_text("Finish onboarding first.")
+                return
+            await self._apply_persona_preset(user, preset, db)
+        voice_note = ""
+        if preset["voice_hint"]:
+            voice_note = f"\n🎙 Voice set to *{preset['voice_hint']}*"
+        await query.edit_message_text(
+            f"Switched to *{preset['name']}*. Talk to me.{voice_note}",
+            parse_mode=ParseMode.MARKDOWN,
+        )
 
     # ------------------------------------------------------------------
     # Callback queries (button presses)

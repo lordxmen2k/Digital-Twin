@@ -79,6 +79,19 @@ class PersonaCustomUpdate(BaseModel):
     )
 
 
+class PersonaPresetRequest(BaseModel):
+    """Switch to a curated persona preset.
+
+    Slugs available: default, spider-man, batman, iron-man, wonder-woman,
+    doctor-who, gandalf, jack-sparrow, sherlock.
+    """
+    slug: str = Field(..., description="Preset slug, e.g. 'spider-man'")
+    change_voice: bool = Field(
+        default=True,
+        description="If True (default), also switch the voice to the preset's voice_hint.",
+    )
+
+
 class VoiceResponse(BaseModel):
     current_voice_id: str
     current_voice_name: str
@@ -304,6 +317,79 @@ async def update_persona_custom(
         traits_count=len(req.persona_traits or {}),
         summary_length=len(req.persona_summary or ""),
         updated_answer=req.answer_update is not None,
+    )
+    return await get_persona(user)
+
+
+@router.get("/persona/presets")
+async def list_persona_presets(
+    user: User = Depends(get_current_user_from_access_token),
+):
+    """List all available curated persona presets.
+
+    Use these with PATCH /api/settings/persona/preset to switch personas
+    on the fly, or via the /persona bot command in Telegram.
+    """
+    from app.services.persona_presets import list_presets
+
+    return {"presets": list_presets()}
+
+
+@router.patch("/persona/preset", response_model=PersonaResponse)
+async def switch_persona_preset(
+    req: PersonaPresetRequest,
+    user: User = Depends(get_current_user_from_access_token),
+    db: AsyncSession = Depends(get_db),
+):
+    """Switch to a curated persona preset (spider-man, batman, etc).
+
+    Optionally also changes the voice to match the preset's voice_hint.
+    Use the 'default' slug to reset to the user's original persona.
+    """
+    from app.services.persona_presets import get_preset
+
+    if not user.twin:
+        raise HTTPException(404, "No twin yet")
+
+    preset = get_preset(req.slug)
+    if preset is None:
+        from app.services.persona_presets import list_presets
+        available = ", ".join(p["slug"] for p in list_presets())
+        raise HTTPException(
+            400,
+            f"Unknown persona preset: '{req.slug}'. Available: {available}",
+        )
+
+    # Apply the preset
+    if preset["persona_prompt"] is not None:
+        user.twin.persona_prompt = preset["persona_prompt"]
+    user.twin.persona_summary = preset["summary"]
+
+    # Optionally switch voice too
+    voice_changed = False
+    if req.change_voice and preset["voice_hint"]:
+        from app.services.tts import get_tts, resolve_voice_for_provider
+
+        tts = get_tts()
+        provider = tts.provider
+        if provider == "minimax":
+            user.twin.minimax_voice_id = preset["voice_hint"]
+            user.twin.minimax_voice_name = preset["voice_hint"]
+        elif provider == "piper":
+            user.twin.piper_voice_id = preset["voice_hint"]
+            user.twin.piper_voice_name = preset["voice_hint"]
+        # Update legacy column too
+        user.twin.current_voice_id = preset["voice_hint"]
+        user.twin.current_voice_name = preset["voice_hint"]
+        voice_changed = True
+
+    await db.commit()
+    await db.refresh(user.twin)
+    logger.info(
+        "persona_preset_applied",
+        user_id=str(user.id),
+        slug=req.slug,
+        voice_changed=voice_changed,
     )
     return await get_persona(user)
 
