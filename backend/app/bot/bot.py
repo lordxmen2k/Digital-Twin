@@ -299,12 +299,27 @@ class TelegramBot:
     async def _send_photo_reply(
         self, update: Update, image_bytes: bytes, caption: str | None = None
     ) -> None:
-        """Send a generated image as a Telegram photo (compressed automatically)."""
-        await update.effective_chat.send_photo(
-            photo=io.BytesIO(image_bytes),
-            caption=caption,
-            parse_mode=ParseMode.MARKDOWN,
-        )
+        """Send a generated image as a Telegram photo (compressed automatically).
+
+        Tries Markdown first (so captions render nicely when the LLM produces
+        well-formed output). If Telegram rejects the entities (BadRequest on
+        unbalanced markdown from LLM-generated text), falls back to plain
+        text — the photo is more important than the formatting.
+        """
+        try:
+            await update.effective_chat.send_photo(
+                photo=io.BytesIO(image_bytes),
+                caption=caption,
+                parse_mode=ParseMode.MARKDOWN,
+            )
+        except BadRequest as e:
+            if "can't parse entities" not in str(e).lower() and "parse entities" not in str(e):
+                raise
+            logger.warning("photo_caption_markdown_failed_fallback_plain", error=str(e))
+            await update.effective_chat.send_photo(
+                photo=io.BytesIO(image_bytes),
+                caption=caption,
+            )
 
     # ------------------------------------------------------------------
     # Commands
@@ -614,6 +629,19 @@ class TelegramBot:
                 )
                 return
 
+        # If the reply includes a generated image, send ONLY the photo. No
+        # caption (LLM often hallucinates fake-image ASCII art in its text
+        # reply) and no voice note (the voice TTS would read that same
+        # hallucinated content). User asked for the image — give them just
+        # that.
+        if reply.generated_image and reply.generated_image.image_bytes:
+            await self._send_photo_reply(
+                update,
+                reply.generated_image.image_bytes,
+                caption=None,
+            )
+            return
+
         # Send the voice reply
         try:
             await self._send_voice_reply(
@@ -650,12 +678,13 @@ class TelegramBot:
                 await update.effective_chat.send_message("Something went wrong. Try again.")
                 return
 
-        # If the reply includes a generated image, send it as a photo
+        # If the reply includes a generated image, send ONLY the photo. No
+        # caption, no voice — same reasoning as the voice handler.
         if reply.generated_image and reply.generated_image.image_bytes:
             await self._send_photo_reply(
                 update,
                 reply.generated_image.image_bytes,
-                caption=f"_{reply.text}_" if len(reply.text) < 200 else reply.text[:200],
+                caption=None,
             )
             return
 

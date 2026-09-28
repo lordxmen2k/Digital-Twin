@@ -28,6 +28,18 @@ build/
 
 # Env
 .env
+
+# Persona reference photos (regenerable via backend/scripts/download_persona_refs.py)
+backend/data/persona_refs/
+backend/data/*.jpg
+backend/data/*.png
+
+# Docker debug / verification artifacts
+docker/check_*.jpg
+docker/check_*.png
+docker/rdj_check.*
+docker/test_rose_*.png
+docker/test_comfyui.json
 .env.local
 .env.*.local
 !.env.example

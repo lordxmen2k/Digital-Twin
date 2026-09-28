@@ -433,6 +433,8 @@ class ImageGenService:
                             return GeneratedImage(
                                 image_bytes=image_bytes,
                                 mime_type="image/png",
+                                prompt=prompt,
+                                aspect_ratio=aspect_ratio,
                                 size=f"{width}x{height}",
                                 generation_id=prompt_id,
                                 duration_ms=duration_ms,

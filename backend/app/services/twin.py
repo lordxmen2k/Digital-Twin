@@ -59,7 +59,9 @@ def _strip_to_visual_identity(persona_text: str) -> str:
     Strip lines/sentences that mention violence, death, trauma, conflict,
     weapons, wars — anything that triggers third-party content moderation
     in image gen. Keep: physical appearance, costume, where they're from,
-    how old they are, relationships that DON'T involve violence, voice cues.
+    how old they are, relationships that DON'T involve violence, voice cues,
+    AND named-character visual identities (so "send me a picture of Aunt May"
+    produces a description of Aunt May, not a generic old woman).
     """
     if not persona_text:
         return ""
@@ -74,32 +76,25 @@ def _strip_to_visual_identity(persona_text: str) -> str:
 
     text = "\n".join(safe_lines)
 
-    # Also strip inline mentions of violence. Replace with neutral phrasing
-    # so the visual identity still flows.
-    text = re.sub(
-        r"\b(\w+(?:ed)?)\s+(?:MJ|Gwen|Aunt May|Stark|Cap|Thor|Banner|T'Challa)\b",
-        lambda m: "a beloved companion",
-        text,
-        flags=re.IGNORECASE,
-    )
-
     # Collapse extra blank lines from filtered ones
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
 
-    return text[:800]
+    return text[:1200]
 
 
 def _image_safe_persona_brief(twin) -> str:
     """Return a persona brief safe to send to image gen pipelines.
 
-    Falls back to the full text if scrubbing produced nothing, but trims
-    to keep under 600 chars. Prefers persona_summary (the curated short
-    version) over persona_prompt.
+    Falls back to the full text if scrubbing produced nothing. Prefers
+    persona_summary (the curated short version) over persona_prompt.
+    Bumped to 1200 chars so named characters' visual identities (e.g.
+    "Aunt May = Marisa Tomei, late-50s, brown hair, glasses...") flow
+    through to the image prompt builder.
     """
     src = (twin.persona_summary or "").strip()
     if not src:
         src = (twin.persona_prompt or "").strip()
-    return _strip_to_visual_identity(src)[:600]
+    return _strip_to_visual_identity(src)[:1200]
 
 
 # Heuristics to detect "needs web search" messages
@@ -127,6 +122,15 @@ IMAGE_GEN_TRIGGERS = [
     r"\b(send (a|me) (pic|picture|photo|image|selfie))\b",
     # /image command (note: no \b before / because it's non-word)
     r"^/image\b|\s/image\b",
+    # ── Natural-speech variations (added 2026-09-28) ────────────────────
+    # Whisper sometimes drops the verb ("send me a picture" → "let me a
+    # picture"), and users ask casually ("give me a pic", "show me a photo",
+    # "let me see a picture"). These 4 patterns cover the common cases
+    # while staying narrow enough to avoid false positives.
+    r"\b(let me (have|see)?\s*(a|an|the)?\s+(pic|picture|photo|image|selfie))\b",
+    r"\b(give me (a|an|the)?\s+(pic|picture|photo|image|selfie))\b",
+    r"\b(show me (a|an|the|your)?\s+(pic|picture|photo|image|selfie))\b",
+    r"\b(i want (a|an|the)?\s+(pic|picture|photo|image|selfie))\b",
 ]
 
 
@@ -330,7 +334,6 @@ class TwinService:
                         reference_image_bytes=None,
                     )
                     # Persist
-                    from app.db.models import GeneratedImage
                     img_row = GeneratedImage(
                         user_id=user.id,
                         conversation_id=conversation.id,
@@ -414,11 +417,18 @@ class TwinService:
             )
             if has_minimax or has_comfyui:
                 tool_capabilities.append(
-                    "You CAN generate images. When the user asks for a pic, photo, "
-                    "selfie, picture of a person, place, scene, or character (whether "
-                    "yourself, another person, the whole crew, etc.), the system will "
-                    "generate it for you. Just reply naturally — DO NOT say 'I can't "
-                    "do that' or 'I don't have that capability'."
+                    "You CAN generate images, but only when the user EXPLICITLY "
+                    "asks with words like 'pic', 'picture', 'photo', 'image', or "
+                    "'selfie' (e.g. 'send me a pic of MJ', 'show me a photo of "
+                    "Aunt May'). For ALL other replies (jokes, comments on previous "
+                    "images, general chat), just respond in text — do NOT offer, "
+                    "describe, or pretend to send images. "
+                    "When the user does ask for an image: keep your text reply to "
+                    "1-2 SHORT sentences that stand on their own. Do NOT include "
+                    "code blocks (```...```), ASCII art, fake image placeholders, "
+                    "filenames like 'twin_00003_.png', or markdown formatting that "
+                    "would not render in plain text. The system attaches the real "
+                    "image separately — your text just frames it."
                 )
         if self.tts is not None:
             tool_capabilities.append(
@@ -566,82 +576,150 @@ class TwinService:
         twin_text = await self.llm.chat(
             messages=messages,
             system=full_system,
-            # Higher temperature = more variety, less "safe assistant" mode.
-            # 0.9 keeps things coherent while allowing real personality.
-            # For very chatty models (Dolphin) bump to 1.0; for serious
-            # models (Qwen-Instruct) keep at 0.7.
-            temperature=0.9,
-            top_p=0.92,           # nucleus sampling — keeps responses on-topic
-            top_k=60,             # limits to top 60 tokens, reduces weirdness
-            repeat_penalty=1.15,  # discourage repeating the same phrases
+            # Higher temperature + larger top_k/p + lower repeat_penalty makes
+            # Spider-Man feel more alive — more variety in openers and
+            # phrasing, less "Hi there! It's me, Spider-Man" canned
+            # repetition. We still cap max_tokens at 200 to keep voice
+            # messages concise.
+            temperature=1.1,
+            top_p=0.96,           # nucleus sampling — keeps responses on-topic
+            top_k=90,             # larger window → more variety per turn
+            repeat_penalty=1.05,  # softened from 1.15 — was killing variety
             max_tokens=200,       # Voice messages should be concise
         )
 
         # ── v1.1: If user asked for an image, generate it ──
         generated_image: GenImgResult | None = None
         if self.image_gen and self._wants_image(user_text):
-            try:
-                # v2.1.0: Load the user's canonical look reference (if any)
-                # so MiniMax's subject_reference keeps the twin's face
-                # consistent across all generated images. If no look is
-                # set, this is None and image gen runs as before (v1.2
-                # backward-compatible behavior).
-                look_ref: bytes | None = None
-                if self.look is not None:
-                    try:
-                        look_ref = await self.look.get_reference_bytes(db, user)
-                    except Exception as e:
-                        logger.warning("look_ref_load_failed", error=str(e))
-                        look_ref = None
-
-                # Have the LLM write a more detailed image prompt for MiniMax
-                # based on the user's request and the conversation context.
-                # Include the persona summary so character-aware requests
-                # (e.g. "send me a selfie" while Spider-Man persona is active)
-                # generate a character-consistent image.
-                persona_brief = _image_safe_persona_brief(twin)
-                ctx_lines = [
-                    f"User said: {user_text}",
-                    f"Twin replied: {twin_text}",
-                ]
-                if persona_brief:
-                    ctx_lines.append(
-                        f"Active persona (so the image matches who they are): {persona_brief}"
+            # If the user is asking for a named MCU character (e.g. "MJ",
+            # "Aunt May", "Spider-Man"), serve a real actor photo from
+            # the local library instead of relying on SDXL to draw the
+            # face — which it can't do reliably. SDXL still handles
+            # non-character requests (flowers, scenes, generic art).
+            #
+            # The library has TWO photo variants per character:
+            #   <slug>/costume/  — character in iconic costume (Iron Man armor)
+            #   <slug>/actor/    — actor portrait / press shot
+            # Default is set per alias ("Iron Man" -> costume, "Tom Holland"
+            # -> actor) and can be overridden by user phrases like "in street
+            # clothes" or "in costume".
+            from app.services.reference_photos import (
+                CHARACTER_DISPLAY,
+                apply_context_override,
+                find_character,
+                load_random_photo,
+            )
+            match = find_character(user_text)
+            if match:
+                char_slug, default_context = match
+                context = apply_context_override(user_text, default_context)
+                photo_result = None
+                try:
+                    photo_result = load_random_photo(char_slug, context=context)
+                except Exception as e:
+                    logger.warning(
+                        "reference_photo_load_failed",
+                        error=str(e),
+                        character=char_slug,
                     )
-                image_prompt = await self._build_image_prompt(
-                    user_request=user_text,
-                    context="\n".join(ctx_lines),
-                    preserve_subject=look_ref is not None,
-                )
-                # Determine aspect ratio: portrait for selfie/portrait requests,
-                # landscape for "view"/"scene", square for everything else.
-                aspect = self._pick_aspect_ratio(user_text)
+                if photo_result:
+                    photo_bytes, mime_type = photo_result
+                    saved_path = (
+                        self.image_gen.storage_dir / f"{uuid.uuid4().hex}.jpg"
+                    )
+                    saved_path.write_bytes(photo_bytes)
+                    generated_image = GenImgResult(
+                        image_bytes=photo_bytes,
+                        mime_type=mime_type,
+                        prompt=f"reference photo of {CHARACTER_DISPLAY.get(char_slug, char_slug)} ({context})",
+                        aspect_ratio="1:1",
+                        size="1024x1024",
+                        generation_id=f"ref-{uuid.uuid4().hex[:8]}",
+                        duration_ms=0,
+                        saved_path=saved_path,
+                    )
+                    img_row = GeneratedImage(  # DB model
+                        user_id=user.id,
+                        prompt=f"reference photo of {CHARACTER_DISPLAY.get(char_slug, char_slug)} ({context})",
+                        user_request=user_text,
+                        aspect_ratio="1:1",
+                        size="1024x1024",
+                        file_path=str(saved_path),
+                        generation_duration_ms=0,
+                    )
+                    db.add(img_row)
+                    logger.info(
+                        "reference_photo_served",
+                        user_id=str(user.id),
+                        character=char_slug,
+                        context=context,
+                        size_bytes=len(photo_bytes),
+                    )
 
-                generated_image = await self.image_gen.generate(
-                    prompt=image_prompt,
-                    aspect_ratio=aspect,
-                    reference_image_bytes=look_ref,
-                )
-                # Persist to DB
-                img_row = GeneratedImage(
-                    user_id=user.id,
-                    prompt=image_prompt,
-                    user_request=user_text,
-                    aspect_ratio=generated_image.aspect_ratio,
-                    size=generated_image.size,
-                    file_path=str(generated_image.saved_path) if generated_image.saved_path else "",
-                    generation_duration_ms=generated_image.duration_ms,
-                )
-                db.add(img_row)
-                logger.info(
-                    "image_generated",
-                    user_id=str(user.id),
-                    duration_ms=generated_image.duration_ms,
-                    aspect=aspect,
-                )
-            except Exception as e:
-                logger.warning("image_gen_failed_in_turn", error=str(e))
-                generated_image = None
+            # ── SDXL fallback (only if no reference photo was used) ──
+            if generated_image is None:
+                try:
+                    # v2.1.0: Load the user's canonical look reference (if any)
+                    # so MiniMax's subject_reference keeps the twin's face
+                    # consistent across all generated images. If no look is
+                    # set, this is None and image gen runs as before (v1.2
+                    # backward-compatible behavior).
+                    look_ref: bytes | None = None
+                    if self.look is not None:
+                        try:
+                            look_ref = await self.look.get_reference_bytes(db, user)
+                        except Exception as e:
+                            logger.warning("look_ref_load_failed", error=str(e))
+                            look_ref = None
+
+                    # Have the LLM write a more detailed image prompt for MiniMax
+                    # based on the user's request and the conversation context.
+                    # Include the persona summary so character-aware requests
+                    # (e.g. "send me a selfie" while Spider-Man persona is active)
+                    # generate a character-consistent image.
+                    persona_brief = _image_safe_persona_brief(twin)
+                    ctx_lines = [
+                        f"User said: {user_text}",
+                        f"Twin replied: {twin_text}",
+                    ]
+                    if persona_brief:
+                        ctx_lines.append(
+                            f"Active persona (so the image matches who they are): {persona_brief}"
+                        )
+                    image_prompt = await self._build_image_prompt(
+                        user_request=user_text,
+                        context="\n".join(ctx_lines),
+                        preserve_subject=look_ref is not None,
+                    )
+                    # Determine aspect ratio: portrait for selfie/portrait requests,
+                    # landscape for "view"/"scene", square for everything else.
+                    aspect = self._pick_aspect_ratio(user_text)
+
+                    generated_image = await self.image_gen.generate(
+                        prompt=image_prompt,
+                        aspect_ratio=aspect,
+                        reference_image_bytes=look_ref,
+                    )
+                    # Persist to DB
+                    img_row = GeneratedImage(
+                        user_id=user.id,
+                        prompt=image_prompt,
+                        user_request=user_text,
+                        aspect_ratio=generated_image.aspect_ratio,
+                        size=generated_image.size,
+                        file_path=str(generated_image.saved_path) if generated_image.saved_path else "",
+                        generation_duration_ms=generated_image.duration_ms,
+                    )
+                    db.add(img_row)
+                    logger.info(
+                        "image_generated",
+                        user_id=str(user.id),
+                        duration_ms=generated_image.duration_ms,
+                        aspect=aspect,
+                    )
+                except Exception as e:
+                    logger.warning("image_gen_failed_in_turn", error=str(e))
+                    generated_image = None
 
         # Synthesize to audio. Voice ID depends on the active TTS provider
         # — each provider has its own voice catalog. resolve_voice_for_provider

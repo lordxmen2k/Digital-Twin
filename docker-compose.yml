@@ -210,6 +210,13 @@ services:
       LOG_LEVEL: INFO
     ports:
       - "8000:8000"
+    # Bind-mount persona reference photos so they survive container rebuilds.
+    # Used to serve real photos of named MCU characters (Spider-Man, MJ,
+    # Aunt May, etc.) instead of relying on SDXL to draw their faces —
+    # which it can't do reliably. Download photos into ./backend/data/
+    # persona_refs/ on the host and they appear at this path in the container.
+    volumes:
+      - ./backend/data/persona_refs:/app/backend/data/persona_refs:rw
 
   # ── Frontend ──────────────────────────────────────────────────────────────
   # Builds from ./Dockerfile.frontend. The NEXT_PUBLIC_API_URL must be set
