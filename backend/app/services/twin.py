@@ -242,6 +242,58 @@ class TwinService:
                 response_len=len(twin_text),
                 audio_generated=audio is not None,
             )
+
+            # ── Image gen in raw mode ──
+            # Raw mode skips persona/memory/search but image gen still works.
+            # The user is asking for a pic, we generate one and ship it.
+            generated_image = None
+            if (
+                self.image_gen is not None
+                and getattr(self.image_gen, "api_key", "")
+                and self._wants_image(user_text)
+            ):
+                try:
+                    # Build image prompt using the same persona-aware
+                    # engineer but without the persona context block
+                    # (we have no persona in raw mode).
+                    image_prompt = await self._build_image_prompt(
+                        user_request=user_text,
+                        context=f"User said: {user_text}\nTwin replied: {twin_text}",
+                        preserve_subject=False,
+                    )
+                    aspect = self._pick_aspect_ratio(user_text)
+                    generated_image = await self.image_gen.generate(
+                        prompt=image_prompt,
+                        aspect_ratio=aspect,
+                        reference_image_bytes=None,
+                    )
+                    # Persist
+                    from app.db.models import GeneratedImage
+                    img_row = GeneratedImage(
+                        user_id=user.id,
+                        conversation_id=conversation.id,
+                        turn_id=turn.id,
+                        prompt=image_prompt,
+                        aspect_ratio=aspect,
+                        storage_path=str(generated_image.saved_path)
+                        if generated_image.saved_path
+                        else None,
+                    )
+                    db.add(img_row)
+                    await db.commit()
+                    logger.info(
+                        "raw_mode_image_generated",
+                        user_id=str(user.id),
+                        prompt_len=len(image_prompt),
+                        aspect=aspect,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "raw_mode_image_gen_failed",
+                        error=str(e),
+                    )
+                    generated_image = None
+
             return TwinReply(
                 text=twin_text,
                 audio=audio,
@@ -249,7 +301,7 @@ class TwinService:
                 turn_id=turn.id,
                 memories_used=[],
                 web_search_used=False,
-                generated_image=None,
+                generated_image=generated_image,
                 image_description=None,
                 user_image_bytes=user_image_bytes,
             )
