@@ -1,31 +1,26 @@
-# ComfyUI Dockerfile — uses the slim image and pins ComfyUI to a
-# commit that matches the bundled comfy_kitchen version.
+# ComfyUI Dockerfile — uses cu128-slim for Ada Lovelace GPU support
 #
-# The latest ComfyUI checkout calls comfy_kitchen.int8_attention_is_available(),
-# but the slim image's bundled comfy_kitchen doesn't have that function
-# (and upgrading breaks against torch 2.6). So we pin ComfyUI to a
-# commit that predates that call.
+# Earlier attempts with cu124-slim failed because:
+#   - The slim image's bundled ComfyUI checkout calls
+#     comfy_kitchen.int8_attention_is_available(), which the slim
+#     image's comfy_kitchen doesn't have
+#   - Upgrading comfy_kitchen breaks against torch 2.6.0
+#   - The comfy_aimdo module was missing
 #
-# Specifically: the int8_attention code was added in ComfyUI PR #8910
-# (https://github.com/comfyanonymous/ComfyUI/pull/8910), merged around
-# 2025-09. We pin to a tag/commit before that merge.
+# Switch to cu128-slim which is the recommended tag for Ada Lovelace
+# GPUs (RTX 4070 Super) and ships a matching PyTorch + comfy_kitchen
+# pair. The bundled ComfyUI source then has matching Python deps.
 #
 # Build:
 #   docker compose build comfyui
 
-FROM yanwk/comfyui-boot:cu124-slim
+FROM yanwk/comfyui-boot:cu128-slim
 
 USER root
 
-# The slim image bundles ComfyUI source under /root/ComfyUI.
-# Reset it to a known-compatible commit. Then install the matching
-# requirements.txt and blake3 for the SQLite DB.
-RUN cd /root/ComfyUI && \
-    # Pin to a commit BEFORE the int8_attention code was added.
-    # Tag v0.3.40 (~early Sep 2025) is before PR #8910.
-    git fetch --tags origin && \
-    git checkout v0.3.40 2>/dev/null || git checkout 7e0d4f3 2>/dev/null || true && \
-    pip install --no-cache-dir blake3 && \
-    pip install --no-cache-dir -r /root/ComfyUI/requirements.txt 2>&1 | tail -3
+# Install blake3 for ComfyUI's SQLite DB. Everything else is provided
+# by the cu128 base image (matching torch, comfy_kitchen, comfy_aimdo,
+# and ComfyUI source).
+RUN pip install --no-cache-dir blake3
 
 EXPOSE 8188
