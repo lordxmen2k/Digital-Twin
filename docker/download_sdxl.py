@@ -13,9 +13,12 @@ URLS = {
         "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/"
         "resolve/main/sd_xl_base_1.0.safetensors"
     ),
+    # Juggernaut XL v9 — photorealistic fine-tune.
+    # Actual filename on HF: Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors
+    # (with hyphens, _v2 suffix, RunDiffusionPhoto in the middle).
     "juggernautXL_v9.safetensors": (
         "https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/"
-        "resolve/main/juggernautXL_v9.safetensors"
+        "resolve/main/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
     ),
 }
 
