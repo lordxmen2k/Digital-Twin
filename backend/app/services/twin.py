@@ -312,7 +312,6 @@ class TwinService:
             generated_image = None
             if (
                 self.image_gen is not None
-                and getattr(self.image_gen, "api_key", "")
                 and self._wants_image(user_text)
             ):
                 try:
@@ -402,14 +401,25 @@ class TwinService:
         # the tools wired up.
         # v6.0.0: include image gen, voice/TTS, web search, memory.
         tool_capabilities = []
-        if self.image_gen is not None and getattr(self.image_gen, "api_key", ""):
-            tool_capabilities.append(
-                "You CAN generate images. When the user asks for a pic, photo, "
-                "selfie, picture of a person, place, scene, or character (whether "
-                "yourself, another person, the whole crew, etc.), the system will "
-                "generate it for you. Just reply naturally — DO NOT say 'I can't "
-                "do that' or 'I don't have that capability'."
+        if self.image_gen is not None:
+            # Image gen is available if either ComfyUI is reachable OR the
+            # MiniMax API key is set. We don't pre-flight-check ComfyUI
+            # here (would slow down every turn), we just check that the
+            # service object exists. The actual provider chain is in
+            # ImageGenService.provider_chain.
+            has_minimax = bool(getattr(self.image_gen, "api_key", ""))
+            has_comfyui = bool(
+                getattr(self.image_gen, "provider_chain", [])
+                and "comfyui" in getattr(self.image_gen, "provider_chain", [])
             )
+            if has_minimax or has_comfyui:
+                tool_capabilities.append(
+                    "You CAN generate images. When the user asks for a pic, photo, "
+                    "selfie, picture of a person, place, scene, or character (whether "
+                    "yourself, another person, the whole crew, etc.), the system will "
+                    "generate it for you. Just reply naturally — DO NOT say 'I can't "
+                    "do that' or 'I don't have that capability'."
+                )
         if self.tts is not None:
             tool_capabilities.append(
                 "You CAN speak. Your text replies are automatically converted to "

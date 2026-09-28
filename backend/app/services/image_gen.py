@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -186,18 +187,44 @@ class GeneratedImage:
 
 
 class ImageGenService:
-    """Generate images via MiniMax image-01 model."""
+    """Generate images via a configurable provider.
+
+    Default (v6.0.0): local ComfyUI running Stable Diffusion XL.
+    Fallback: MiniMax cloud image-01 API.
+
+    The provider is selected via the IMAGE_GEN_PROVIDER env var:
+      - 'comfyui' (default) -> POST to ComfyUI's /prompt endpoint
+      - 'minimax'           -> POST to MiniMax's image_generation endpoint
+      - 'comfyui,minimax'   -> try comfyui, fall back to MiniMax on error
+
+    ComfyUI is recommended: it runs on your local GPU (12GB 4070 Super
+    crushes SDXL), has no content filter, and is free. MiniMax is kept
+    as a cloud fallback for when the local GPU is busy or unavailable.
+    """
 
     def __init__(self, storage_dir: Path | None = None):
         self.settings = get_settings()
         self.api_key = self.settings.minimax_api_key
         self.base_url = getattr(self.settings, "minimax_image_gen_url", MINIMAX_IMAGE_GEN_URL)
         self.model = getattr(self.settings, "minimax_image_model", "image-01")
+        # v6.0.0: provider chain (default = comfyui -> minimax fallback)
+        self.provider_chain = self._parse_provider_chain()
+        # v6.0.0: ComfyUI endpoint
+        self.comfyui_url = os.environ.get("COMFYUI_URL", "http://comfyui:8188")
+        self.comfyui_checkpoint = os.environ.get(
+            "COMFYUI_CHECKPOINT", "juggernautXL_v9.safetensors"
+        )
         self.storage_dir = storage_dir or Path(getattr(
             self.settings, "minimax_image_storage_dir", "./data/generated_images"
         ))
         self.storage_dir.mkdir(parents=True, exist_ok=True)
-        self.timeout = 60.0  # Image gen can be slow on first call
+        self.timeout = 90.0  # ComfyUI first-call compile can be slow
+
+    def _parse_provider_chain(self) -> list[str]:
+        """Parse IMAGE_GEN_PROVIDER into a list of providers in priority order."""
+        raw = os.environ.get("IMAGE_GEN_PROVIDER", "comfyui,minimax")
+        chain = [p.strip().lower() for p in raw.split(",") if p.strip()]
+        return chain or ["comfyui"]
 
     async def generate(
         self,
@@ -207,6 +234,10 @@ class ImageGenService:
         save: bool = True,
     ) -> GeneratedImage:
         """Generate an image from a text prompt.
+
+        Walks the provider chain (comfyui -> minimax by default). The
+        first provider that succeeds wins. If all providers fail,
+        raises the last error.
 
         Args:
             prompt: What to draw. Be descriptive (style, lighting, composition).
@@ -220,7 +251,7 @@ class ImageGenService:
 
         Raises:
             ValueError: If aspect_ratio is invalid or prompt is empty.
-            RuntimeError: If the API call fails.
+            RuntimeError: If the API call fails on every configured provider.
         """
         prompt = prompt.strip()
         if not prompt:
@@ -230,6 +261,202 @@ class ImageGenService:
                 f"Invalid aspect_ratio '{aspect_ratio}'. "
                 f"Valid: {sorted(VALID_ASPECT_RATIOS)}"
             )
+
+        # Walk the provider chain. First success wins.
+        last_error: Exception | None = None
+        for provider in self.provider_chain:
+            try:
+                if provider == "comfyui":
+                    return await self._generate_comfyui(
+                        prompt=prompt,
+                        aspect_ratio=aspect_ratio,
+                        reference_image_bytes=reference_image_bytes,
+                        save=save,
+                    )
+                elif provider == "minimax":
+                    return await self._generate_minimax(
+                        prompt=prompt,
+                        aspect_ratio=aspect_ratio,
+                        reference_image_bytes=reference_image_bytes,
+                        save=save,
+                    )
+                else:
+                    logger.warning("image_gen_unknown_provider", provider=provider)
+                    continue
+            except Exception as e:
+                logger.warning(
+                    "image_gen_provider_failed",
+                    provider=provider,
+                    error=str(e),
+                )
+                last_error = e
+                continue
+
+        # All providers failed
+        raise RuntimeError(
+            f"All image gen providers failed. Last error: {last_error}"
+        )
+
+    async def _generate_comfyui(
+        self,
+        prompt: str,
+        aspect_ratio: str,
+        reference_image_bytes: bytes | None,
+        save: bool,
+    ) -> GeneratedImage:
+        """Generate via local ComfyUI running Stable Diffusion XL.
+
+        Builds a minimal SDXL txt2img workflow, POSTs to /prompt, polls
+        /history until the job completes, then downloads the output
+        image. No content filter — generates whatever you ask for.
+
+        Workflow:
+          CheckpointLoaderSimple -> CLIPTextEncode (positive)
+                                -> CLIPTextEncode (negative, empty)
+                                -> EmptyLatentImage -> KSampler
+                                -> VAEDecode -> SaveImage
+        """
+        # Aspect ratio to width/height
+        size = self._aspect_to_size(aspect_ratio)
+        if size:
+            width, height = map(int, size.split("x"))
+        else:
+            width, height = 1024, 1024
+
+        # Build the workflow JSON. ComfyUI's API expects this structure.
+        workflow = {
+            "3": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": int.from_bytes(os.urandom(4), "big"),
+                    "steps": 25,
+                    "cfg": 7,
+                    "sampler_name": "euler",
+                    "scheduler": "normal",
+                    "denoise": 1.0,
+                    "model": ["4", 0],
+                    "positive": ["6", 0],
+                    "negative": ["7", 0],
+                    "latent_image": ["5", 0],
+                },
+            },
+            "4": {
+                "class_type": "CheckpointLoaderSimple",
+                "inputs": {"ckpt_name": self.comfyui_checkpoint},
+            },
+            "5": {
+                "class_type": "EmptyLatentImage",
+                "inputs": {"width": width, "height": height, "batch_size": 1},
+            },
+            "6": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"text": prompt, "clip": ["4", 1]},
+            },
+            "7": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {
+                    "text": "blurry, low quality, distorted, watermark, text",
+                    "clip": ["4", 1],
+                },
+            },
+            "8": {
+                "class_type": "VAEDecode",
+                "inputs": {"samples": ["3", 0], "vae": ["4", 2]},
+            },
+            "9": {
+                "class_type": "SaveImage",
+                "inputs": {"filename_prefix": "twin", "images": ["8", 0]},
+            },
+        }
+
+        client_id = f"twin-{uuid.uuid4().hex[:8]}"
+        t0 = time.monotonic()
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            # Submit the workflow
+            r = await client.post(
+                f"{self.comfyui_url}/prompt",
+                json={"prompt": workflow, "client_id": client_id},
+            )
+            r.raise_for_status()
+            prompt_id = r.json().get("prompt_id")
+            if not prompt_id:
+                raise RuntimeError(f"ComfyUI returned no prompt_id: {r.text}")
+
+            logger.info(
+                "comfyui_job_submitted",
+                prompt_id=prompt_id,
+                prompt_len=len(prompt),
+                aspect_ratio=aspect_ratio,
+                width=width,
+                height=height,
+            )
+
+            # Poll the history endpoint until the job completes.
+            # ComfyUI returns the outputs under /history/{prompt_id} once done.
+            deadline = t0 + self.timeout
+            while time.monotonic() < deadline:
+                await asyncio.sleep(1.0)
+                hr = await client.get(f"{self.comfyui_url}/history/{prompt_id}")
+                if hr.status_code != 200:
+                    continue
+                hist = hr.json().get(prompt_id)
+                if not hist:
+                    continue
+                outputs = hist.get("outputs", {})
+                if outputs:
+                    # Find the first image in any node's outputs
+                    for _node_id, node_out in outputs.items():
+                        images = node_out.get("images", [])
+                        if images:
+                            img = images[0]
+                            img_url = f"{self.comfyui_url}/view"
+                            params = {
+                                "filename": img["filename"],
+                                "subfolder": img.get("subfolder", ""),
+                                "type": img.get("type", "output"),
+                            }
+                            ir = await client.get(img_url, params=params)
+                            ir.raise_for_status()
+                            image_bytes = ir.content
+                            duration_ms = int((time.monotonic() - t0) * 1000)
+                            saved_path = None
+                            if save:
+                                saved_path = self.storage_dir / f"{uuid.uuid4().hex}.png"
+                                saved_path.write_bytes(image_bytes)
+                            logger.info(
+                                "comfyui_image_generated",
+                                prompt_id=prompt_id,
+                                duration_ms=duration_ms,
+                                bytes=len(image_bytes),
+                            )
+                            return GeneratedImage(
+                                image_bytes=image_bytes,
+                                mime_type="image/png",
+                                size=f"{width}x{height}",
+                                generation_id=prompt_id,
+                                duration_ms=duration_ms,
+                                saved_path=saved_path,
+                            )
+
+            # Timed out
+            raise RuntimeError(
+                f"ComfyUI timed out after {self.timeout}s waiting for {prompt_id}"
+            )
+
+    async def _generate_minimax(
+        self,
+        prompt: str,
+        aspect_ratio: str,
+        reference_image_bytes: bytes | None,
+        save: bool,
+    ) -> GeneratedImage:
+        """Generate via MiniMax cloud image-01 API.
+
+        Kept as fallback for when ComfyUI is unavailable. Has content
+        moderation that rejects copyrighted characters, violence, etc.
+        """
+        # Validate API key
         if not self.api_key:
             raise RuntimeError(
                 "MINIMAX_API_KEY is not set. Get one from https://platform.minimax.io"

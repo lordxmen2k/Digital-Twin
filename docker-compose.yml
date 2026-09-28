@@ -236,8 +236,44 @@ services:
     ports:
       - "3000:3000"
 
+  # ── ComfyUI (local Stable Diffusion XL — bypasses MiniMax filter) ──
+  # Image generation on your NVIDIA 4070 Super 12GB.
+  # First boot downloads ~7GB of SDXL weights (one-time, persisted in volume).
+  # UI:  http://localhost:8188  (full ComfyUI workflow editor)
+  # API: http://comfyui:8188     (called by backend for /image and selfies)
+  comfyui:
+    image: yanwk/comfyui-boot:cu124-slim
+    container_name: twin-comfyui
+    restart: unless-stopped
+    # NVIDIA GPU passthrough — same setup as the Ollama service.
+    # Requires NVIDIA Container Toolkit on the host (you already have it).
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      # Listen on all interfaces (default is localhost-only)
+      CLI_ARGS: "--listen 0.0.0.0 --port 8188 --disable-auto-launch"
+      # Pre-bake SDXL + realistic fine-tunes on first boot via init script.
+    volumes:
+      - comfyui_data:/home/user/ComfyUI
+      - ./docker/comfyui-init.sh:/docker-entrypoint-init.d/01-init.sh:ro
+    ports:
+      - "8188:8188"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8188/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
 volumes:
   postgres_data:
   redis_data:
   ollama_data:
+  comfyui_data:
   searxng_data:
