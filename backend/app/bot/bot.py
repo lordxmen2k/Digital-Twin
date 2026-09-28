@@ -762,6 +762,13 @@ class TelegramBot:
         from app.services.persona_presets import get_preset, list_presets
 
         user_tg = update.effective_user
+        logger.info(
+            "persona_command_received",
+            user_id=user_tg.id if user_tg else None,
+            chat_id=update.effective_chat.id if update.effective_chat else None,
+            args=context.args or [],
+        )
+
         async with AsyncSessionLocal() as db:
             user = await self._get_user(db, user_tg.id)
             if not user or not user.twin:
