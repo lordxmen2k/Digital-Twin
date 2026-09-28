@@ -13,10 +13,9 @@ FROM yanwk/comfyui-boot:cu124-slim
 
 USER root
 
-# Install blake3 (ComfyUI SQLite DB dep) and any other missing deps.
-# Keep this as a single RUN command so layer caching works.
-# Add future deps as separate pip install lines below.
-RUN pip install --no-cache-dir blake3
+# Install blake3 (ComfyUI SQLite DB dep) and comfy_aimdo (new in recent
+# ComfyUI versions) and any other missing deps.
+RUN pip install --no-cache-dir blake3 comfy_aimdo
 
 # Default port for the API and UI
 EXPOSE 8188
