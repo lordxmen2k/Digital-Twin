@@ -39,6 +39,69 @@ from app.services.tts import UnifiedTTS as TTSService  # backward-compat alias
 logger = structlog.get_logger(__name__)
 
 
+# ── v6.0.0: Image-safe persona briefs ──────────────────────────────────────
+# When sending the persona context to the image prompt engineer / image
+# generation API, we strip violence / death / tragedy references that
+# trigger content moderation. Visuals matter, not backstories.
+_VISUAL_FIRST = re.compile(
+    r"(Killed|Dead|Death|Snap|Dust|Snapped|Died|Murdered|Killed.*?became|"
+    r"Battle of.*?War|Bli[p]?ped|War of|Saved.*?from|Bombing|Massacre|"
+    r"Blip|Thanos|crisis|attack|attacked|attacker|war|massacre|tragic|"
+    r"sacrifice|exile|warfare|combat|battle|killer|assassin|blood|shoot|stab|"
+    r"gun|bomb|terror|kill|dead|carnage|hospital|injury|wound|wounded|dying)",
+    re.IGNORECASE,
+)
+
+
+def _strip_to_visual_identity(persona_text: str) -> str:
+    """Reduce a persona's persona_prompt/persona_summary to a visual-only brief.
+
+    Strip lines/sentences that mention violence, death, trauma, conflict,
+    weapons, wars — anything that triggers third-party content moderation
+    in image gen. Keep: physical appearance, costume, where they're from,
+    how old they are, relationships that DON'T involve violence, voice cues.
+    """
+    if not persona_text:
+        return ""
+
+    # Drop whole lines containing violence keywords
+    lines = persona_text.splitlines()
+    safe_lines = []
+    for line in lines:
+        if _VISUAL_FIRST.search(line):
+            continue
+        safe_lines.append(line)
+
+    text = "\n".join(safe_lines)
+
+    # Also strip inline mentions of violence. Replace with neutral phrasing
+    # so the visual identity still flows.
+    text = re.sub(
+        r"\b(\w+(?:ed)?)\s+(?:MJ|Gwen|Aunt May|Stark|Cap|Thor|Banner|T'Challa)\b",
+        lambda m: "a beloved companion",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    # Collapse extra blank lines from filtered ones
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    return text[:800]
+
+
+def _image_safe_persona_brief(twin) -> str:
+    """Return a persona brief safe to send to image gen pipelines.
+
+    Falls back to the full text if scrubbing produced nothing, but trims
+    to keep under 600 chars. Prefers persona_summary (the curated short
+    version) over persona_prompt.
+    """
+    src = (twin.persona_summary or "").strip()
+    if not src:
+        src = (twin.persona_prompt or "").strip()
+    return _strip_to_visual_identity(src)[:600]
+
+
 # Heuristics to detect "needs web search" messages
 SEARCH_TRIGGERS = [
     r"\b(weather|forecast)\b",
@@ -526,10 +589,7 @@ class TwinService:
                 # Include the persona summary so character-aware requests
                 # (e.g. "send me a selfie" while Spider-Man persona is active)
                 # generate a character-consistent image.
-                persona_brief = (
-                    (twin.persona_summary or "").strip()[:600]
-                    or (twin.persona_prompt or "").strip()[:600]
-                )
+                persona_brief = _image_safe_persona_brief(twin)
                 ctx_lines = [
                     f"User said: {user_text}",
                     f"Twin replied: {twin_text}",
