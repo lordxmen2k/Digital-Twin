@@ -1,27 +1,22 @@
-# ComfyUI Dockerfile — extends the official slim image with our deps
-# The slim image ships without blake3, which ComfyUI needs for its
-# new local SQLite database. This Dockerfile installs blake3 at build time.
+# ComfyUI Dockerfile — uses the full image with all deps pre-installed
+#
+# We previously tried to extend the slim image (yanwk/comfyui-boot:cu124-slim)
+# but it ships a stripped-down Python env that's incompatible with modern
+# ComfyUI (missing comfy_aimdo, comfy_kitchen versions mismatch with torch 2.6,
+# etc). Switching to the full image to get a working environment.
+#
+# The full image is ~30GB but it actually works. SDXL weights are downloaded
+# separately at runtime, so the image itself stays a one-time ~30GB pull.
 #
 # Build:
 #   docker compose build comfyui
-#
-# Why not just use the full image?
-#   The full image is ~30GB. Our image is ~8GB plus the SDXL weights
-#   we download at runtime. Saves 22GB per host.
 
-FROM yanwk/comfyui-boot:cu124-slim
+FROM yanwk/comfyui-boot:cu124
 
 USER root
 
-# Install blake3 (ComfyUI SQLite DB dep), comfy_aimdo and comfy_kitchen
-# (recent ComfyUI modules the slim image doesn't ship).
-# comfy_kitchen version is pinned to be compatible with the bundled
-# torch 2.6.0+cu124 in the slim image — newer comfy_kitchen releases
-# use torch API features that don't exist in 2.6.0.
-RUN pip install --no-cache-dir \
-        blake3 \
-        comfy_aimdo \
-        "comfy_kitchen<0.2.4"
+# Just install blake3 (used by ComfyUI's SQLite DB; not always in the
+# full image either). Skip the whack-a-mole on individual deps.
+RUN pip install --no-cache-dir blake3
 
-# Default port for the API and UI
 EXPOSE 8188
