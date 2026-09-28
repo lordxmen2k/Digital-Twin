@@ -281,6 +281,32 @@ class TwinService:
         from app.services.persona_modes import build_system_prompt
         system_prompt = build_system_prompt(base_prompt, twin.persona_mode)
 
+        # Append tool capabilities so the LLM knows what it can actually do.
+        # Without this, the model will say "I don't have that capability"
+        # when the user asks for images, voice, etc. — even though we DO have
+        # the tools wired up.
+        # v6.0.0: include image gen, voice/TTS, web search, memory.
+        tool_capabilities = []
+        if self.image_gen is not None and getattr(self.image_gen, "api_key", ""):
+            tool_capabilities.append(
+                "You CAN generate images. When the user asks for a pic, photo, "
+                "selfie, picture of a person, place, scene, or character (whether "
+                "yourself, another person, the whole crew, etc.), the system will "
+                "generate it for you. Just reply naturally — DO NOT say 'I can't "
+                "do that' or 'I don't have that capability'."
+            )
+        if self.tts is not None:
+            tool_capabilities.append(
+                "You CAN speak. Your text replies are automatically converted to "
+                "voice messages — no need to explain this to the user."
+            )
+        if tool_capabilities:
+            system_prompt = (
+                system_prompt
+                + "\n\n# Your capabilities\n"
+                + "\n".join(f"- {cap}" for cap in tool_capabilities)
+            )
+
         # ── v1.1: If user sent an image, analyze it first ──
         image_description: str | None = None
         if user_image_bytes and self.image_understand:
