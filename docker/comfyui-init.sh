@@ -1,6 +1,7 @@
 #!/bin/bash
 # ComfyUI init script — runs on first container boot
-# Downloads SDXL base + realistic fine-tunes if not already present.
+# 1. Installs missing Python deps (blake3 needed for SQLite DB)
+# 2. Downloads SDXL base + realistic fine-tunes if not already present.
 #
 # Models:
 #   sd_xl_base_1.0.safetensors   — official SDXL base (6.94 GB)
@@ -8,6 +9,12 @@
 #
 # These are skipped on subsequent boots (idempotent).
 set -e
+
+# Install blake3 (ComfyUI's new SQLite DB needs it; the slim image
+# ships without it). Idempotent.
+echo "[comfyui-init] Installing blake3 (ComfyUI SQLite DB dep)..."
+/usr/bin/python3 -m pip install --quiet --no-cache-dir blake3 2>&1 | tail -3 || \
+    echo "[comfyui-init] WARN: blake3 install failed, ComfyUI may not start"
 
 CKPT_DIR="/home/user/ComfyUI/models/checkpoints"
 
