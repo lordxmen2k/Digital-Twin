@@ -199,6 +199,14 @@ services:
       TELEGRAM_BOT_ENABLED: ${TELEGRAM_BOT_ENABLED:-true}
       MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
       BUTLER_BACKUP_KEY: ${BUTLER_BACKUP_KEY:-}
+      # Image generation provider chain (v6.0.0+).
+      # 'comfyui' uses the local ComfyUI service (free, no filter).
+      # 'minimax' uses the MiniMax cloud image-01 API (has content filter).
+      # Comma-separated list = first success wins, others tried as fallback.
+      # Defaults: 'comfyui,minimax' (try local first, fall back to cloud).
+      IMAGE_GEN_PROVIDER: ${IMAGE_GEN_PROVIDER:-comfyui,minimax}
+      COMFYUI_URL: ${COMFYUI_URL:-http://comfyui:8188}
+      COMFYUI_CHECKPOINT: ${COMFYUI_CHECKPOINT:-juggernautXL_v9.safetensors}
       LOG_LEVEL: INFO
     ports:
       - "8000:8000"
