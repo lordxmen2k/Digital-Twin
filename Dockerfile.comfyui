@@ -14,14 +14,14 @@ FROM yanwk/comfyui-boot:cu124-slim
 USER root
 
 # Install blake3 (ComfyUI SQLite DB dep), comfy_aimdo and comfy_kitchen
-# (recent ComfyUI modules the slim image doesn't ship). To avoid playing
-# whack-a-mole with the slim image's stripped Python env, we also grab
-# the upstream requirements.txt and pip install all of it. This ensures
-# future ComfyUI module additions don't break the build.
-RUN pip install --no-cache-dir blake3 comfy_aimdo comfy_kitchen && \
-    if [ -f /root/ComfyUI/requirements.txt ]; then \
-        pip install --no-cache-dir -r /root/ComfyUI/requirements.txt; \
-    fi
+# (recent ComfyUI modules the slim image doesn't ship).
+# comfy_kitchen version is pinned to be compatible with the bundled
+# torch 2.6.0+cu124 in the slim image — newer comfy_kitchen releases
+# use torch API features that don't exist in 2.6.0.
+RUN pip install --no-cache-dir \
+        blake3 \
+        comfy_aimdo \
+        "comfy_kitchen<0.2.4"
 
 # Default port for the API and UI
 EXPOSE 8188
