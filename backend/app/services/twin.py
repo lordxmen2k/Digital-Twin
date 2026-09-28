@@ -626,6 +626,14 @@ class TwinService:
     def _pick_aspect_ratio(self, text: str) -> str:
         """Pick the right aspect ratio based on what the user is asking for."""
         text_lower = text.lower()
+        # Group / crew / team shots — need wide to fit everyone
+        if re.search(
+            r"\b(the (crew|team|gang|squad|whole|whole gang|whole crew)|"
+            r"(everyone|everybody|all of them|all of you|the avengers|the justice league|"
+            r"the fellowship|the bat.family|the avengers))\b",
+            text_lower,
+        ):
+            return "16:9"
         # Two-subject shots need vertical to fit both — portrait orientation
         # gives more room for stacked composition than landscape would.
         if re.search(
@@ -697,7 +705,26 @@ class TwinService:
                     "'Batman', 'Tony Stark', 'MJ', 'Aunt May', 'Thor'), describe "
                     "that character with their classic visual identity too — not "
                     "a generic person. The persona is who the twin is, but other "
-                    "named characters should also be recognizable.\n\n"
+                    "named characters should also be recognizable.\n"
+                    "13. SOLO character requests (the user says 'a pic of MJ', "
+                    "'send me her', 'just her', 'a picture of Batman'): describe "
+                    "ONLY the named character, NOT the persona. The persona is "
+                    "the photographer/narrator, not in the shot. Frame the named "
+                    "character alone in their natural setting.\n"
+                    "14. GROUP shots (the user says 'the crew', 'the team', "
+                    "'the whole gang', 'everyone', 'the Avengers', 'the Justice "
+                    "League', 'the Fellowship'): include ALL canonical members "
+                    "of the relevant team. For the Avengers that's Iron Man, "
+                    "Captain America, Thor, Hulk, Black Widow, Hawkeye. For "
+                    "Spider-Man's supporting cast, include MJ, Aunt May, Ned, "
+                    "Harry, Mary Jane. Use a wide group shot composition so "
+                    "everyone fits naturally.\n"
+                    "15. The user might say it casually ('loose' language): "
+                    "'send me one with stark', 'show me mj', 'pic of you guys', "
+                    "'the whole crew', 'a selfie with my boy Thor'. Match the "
+                    "casual tone in the framing (relaxed poses, candid moment, "
+                    "natural expressions, not stiff posing) but KEEP the visual "
+                    "identities recognizable.\n\n"
                     f"Context: {context}\n\n"
                     f"User request: {user_request}\n\n"
                     "Image prompt:"
