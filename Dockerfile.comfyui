@@ -25,25 +25,29 @@ RUN pip install --no-cache-dir blake3
 # Pre-download SDXL weights at build time so the image works on first boot.
 # Default behavior: download both SDXL base and Juggernaut XL.
 # To skip (use existing volume), pass --build-arg COMFYUI_SKIP_DOWNLOAD=1.
+# We use Python urllib (always present in slim image) instead of wget/curl
+# to avoid the rpm/debian package manager guessing game.
 ARG COMFYUI_SKIP_DOWNLOAD=0
 ARG CKPT_DIR=/root/ComfyUI/models/checkpoints
 RUN mkdir -p "${CKPT_DIR}" && \
     if [ "${COMFYUI_SKIP_DOWNLOAD}" != "1" ]; then \
-        # Install curl (slim image doesn't have wget OR curl)
-        apt-get update -qq && apt-get install -y -qq curl && \
-        rm -rf /var/lib/apt/lists/* && \
-        # SDXL Base 1.0 — official Stability AI base model
-        echo "=== Downloading SDXL Base 1.0 (~7GB) ===" && \
-        curl -L --progress-bar --fail \
-            "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors" \
-            -o "${CKPT_DIR}/sd_xl_base_1.0.safetensors" && \
-        echo "=== SDXL Base downloaded ===" && \
-        # Juggernaut XL v9 — photorealistic fine-tune
-        echo "=== Downloading Juggernaut XL v9 (~6.5GB) ===" && \
-        curl -L --progress-bar --fail \
-            "https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/juggernautXL_v9.safetensors" \
-            -o "${CKPT_DIR}/juggernautXL_v9.safetensors" && \
-        echo "=== Juggernaut XL downloaded ==="; \
+        python3 -c "
+import urllib.request, sys, os
+urls = {
+    'sd_xl_base_1.0.safetensors': 'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors',
+    'juggernautXL_v9.safetensors': 'https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/juggernautXL_v9.safetensors',
+}
+ckpt_dir = os.environ.get('CKPT_DIR', '/root/ComfyUI/models/checkpoints')
+for name, url in urls.items():
+    dest = os.path.join(ckpt_dir, name)
+    if os.path.exists(dest):
+        print(f'[skip] {name} already exists at {dest}')
+        continue
+    print(f'[download] {name} from {url}')
+    print(f'           -> {dest}')
+    urllib.request.urlretrieve(url, dest)
+    print(f'[done] {name} ({os.path.getsize(dest) / 1024**3:.1f} GB)')
+" ; \
     else \
         echo "=== COMFYUI_SKIP_DOWNLOAD=1 — skipping model download ==="; \
     fi
