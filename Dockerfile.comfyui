@@ -1,12 +1,11 @@
-# ComfyUI Dockerfile — uses the full image with all deps pre-installed
+# ComfyUI Dockerfile — uses the full image and upgrades comfy_kitchen
+# to match the bundled ComfyUI source.
 #
-# We previously tried to extend the slim image (yanwk/comfyui-boot:cu124-slim)
-# but it ships a stripped-down Python env that's incompatible with modern
-# ComfyUI (missing comfy_aimdo, comfy_kitchen versions mismatch with torch 2.6,
-# etc). Switching to the full image to get a working environment.
-#
-# The full image is ~30GB but it actually works. SDXL weights are downloaded
-# separately at runtime, so the image itself stays a one-time ~30GB pull.
+# Earlier attempts with the slim image failed because the bundled
+# ComfyUI checkout expects a newer comfy_kitchen than the slim image
+# ships. The full image (yanwk/comfyui-boot:cu124) is more complete,
+# but we still need to upgrade comfy_kitchen at build time so its
+# API matches what ComfyUI's attention.py calls (int8_attention_is_available).
 #
 # Build:
 #   docker compose build comfyui
@@ -15,8 +14,11 @@ FROM yanwk/comfyui-boot:cu124
 
 USER root
 
-# Just install blake3 (used by ComfyUI's SQLite DB; not always in the
-# full image either). Skip the whack-a-mole on individual deps.
-RUN pip install --no-cache-dir blake3
+# Install / upgrade comfy_kitchen to match the bundled ComfyUI source.
+# ComfyUI's own requirements.txt is the source of truth for which version
+# pairs with the bundled ComfyUI checkout.
+RUN pip install --no-cache-dir blake3 && \
+    pip install --no-cache-dir -r /root/ComfyUI/requirements.txt 2>&1 | tail -5 && \
+    pip install --no-cache-dir --upgrade comfy-kitchen 2>&1 | tail -3
 
 EXPOSE 8188
