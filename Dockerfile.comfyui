@@ -1,26 +1,48 @@
-# ComfyUI Dockerfile — uses cu128-slim for Ada Lovelace GPU support
+# ComfyUI Dockerfile — uses cu128-slim and pre-downloads SDXL weights
 #
-# Earlier attempts with cu124-slim failed because:
-#   - The slim image's bundled ComfyUI checkout calls
-#     comfy_kitchen.int8_attention_is_available(), which the slim
-#     image's comfy_kitchen doesn't have
-#   - Upgrading comfy_kitchen breaks against torch 2.6.0
-#   - The comfy_aimdo module was missing
-#
-# Switch to cu128-slim which is the recommended tag for Ada Lovelace
-# GPUs (RTX 4070 Super) and ships a matching PyTorch + comfy_kitchen
-# pair. The bundled ComfyUI source then has matching Python deps.
+# Two key fixes vs earlier attempts:
+#   1. cu128-slim ships a matching torch + comfy_kitchen pair (cu124-slim
+#      was incompatible with the bundled ComfyUI checkout).
+#   2. We pre-download SDXL weights at BUILD TIME so they're in the image.
+#      The init script approach didn't work because ComfyUI's entrypoint
+#      starts before /docker-entrypoint-init.d/ runs, so any model files
+#      downloaded then were never seen by ComfyUI's first workflow.
 #
 # Build:
 #   docker compose build comfyui
+#
+# Note: this builds a ~14GB image. To skip the model download (use an
+# external volume with pre-existing weights), set COMFYUI_SKIP_DOWNLOAD=1
+# in docker-compose.yml or as a build arg.
 
 FROM yanwk/comfyui-boot:cu128-slim
 
 USER root
 
-# Install blake3 for ComfyUI's SQLite DB. Everything else is provided
-# by the cu128 base image (matching torch, comfy_kitchen, comfy_aimdo,
-# and ComfyUI source).
+# Install blake3 for ComfyUI's SQLite DB. cu128-slim doesn't ship it.
 RUN pip install --no-cache-dir blake3
+
+# Pre-download SDXL weights at build time so the image works on first boot.
+# Default behavior: download both SDXL base and Juggernaut XL.
+# To skip (use existing volume), pass --build-arg COMFYUI_SKIP_DOWNLOAD=1.
+ARG COMFYUI_SKIP_DOWNLOAD=0
+ARG CKPT_DIR=/root/ComfyUI/models/checkpoints
+RUN mkdir -p "${CKPT_DIR}" && \
+    if [ "${COMFYUI_SKIP_DOWNLOAD}" != "1" ]; then \
+        # SDXL Base 1.0 — official Stability AI base model
+        echo "=== Downloading SDXL Base 1.0 (~7GB) ===" && \
+        wget -q --show-progress --progress=dot:giga \
+            "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors" \
+            -O "${CKPT_DIR}/sd_xl_base_1.0.safetensors" && \
+        echo "=== SDXL Base downloaded ===" && \
+        # Juggernaut XL v9 — photorealistic fine-tune
+        echo "=== Downloading Juggernaut XL v9 (~6.5GB) ===" && \
+        wget -q --show-progress --progress=dot:giga \
+            "https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/juggernautXL_v9.safetensors" \
+            -O "${CKPT_DIR}/juggernautXL_v9.safetensors" && \
+        echo "=== Juggernaut XL downloaded ==="; \
+    else \
+        echo "=== COMFYUI_SKIP_DOWNLOAD=1 — skipping model download ==="; \
+    fi
 
 EXPOSE 8188

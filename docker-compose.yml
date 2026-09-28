@@ -269,10 +269,12 @@ services:
       NVIDIA_VISIBLE_DEVICES: all
       # Listen on all interfaces (default is localhost-only)
       CLI_ARGS: "--listen 0.0.0.0 --port 8188 --disable-auto-launch"
-      # Pre-bake SDXL + realistic fine-tunes on first boot via init script.
+      # SDXL weights are baked into the image at build time (see
+      # Dockerfile.comfyui) so they're available on first boot. We
+      # still mount a volume so custom_nodes, user/, and any future
+      # model additions persist.
     volumes:
       - comfyui_data:/root/ComfyUI
-      - ./docker/comfyui-init.sh:/docker-entrypoint-init.d/01-init.sh:ro
     ports:
       - "8188:8188"
     healthcheck:
