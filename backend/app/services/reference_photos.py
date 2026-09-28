@@ -104,6 +104,72 @@ CHARACTER_ALIASES = [
         "ned": "costume",
         "jacob batalon": "actor",
     }),
+    # NEW: Black Panther + Doctor Strange + Scarlet Witch + Loki + Guardians
+    ("chadwick_boseman", {
+        "black panther": "costume",
+        "tchalla": "costume",
+        "t'challa": "costume",
+        "chadwick boseman": "actor",
+    }),
+    ("benedict_cumberbatch", {
+        "doctor strange": "costume",
+        "dr strange": "costume",
+        "dr. strange": "costume",
+        "stephen strange": "costume",
+        "stephen": "costume",
+        "benedict cumberbatch": "actor",
+    }),
+    ("elizabeth_olsen", {
+        "scarlet witch": "costume",
+        "wanda": "costume",
+        "wanda maximoff": "costume",
+        "elizabeth olsen": "actor",
+    }),
+    ("tom_hiddleston", {
+        "loki": "costume",
+        "tom hiddleston": "actor",
+    }),
+    ("chris_pratt", {
+        "star-lord": "costume",
+        "star lord": "costume",
+        "peter quill": "costume",
+        "chris pratt": "actor",
+    }),
+    ("zoe_saldana", {
+        "gamora": "costume",
+        "zoe saldana": "actor",
+    }),
+    ("karen_gillan", {
+        "nebula": "costume",
+        "karen gillan": "actor",
+    }),
+    ("brie_larson", {
+        "captain marvel": "costume",
+        "carol danvers": "costume",
+        "brie larson": "actor",
+    }),
+    ("jeremy_renner", {
+        "hawkeye": "costume",
+        "clint barton": "costume",
+        "clint": "costume",
+        "jeremy renner": "actor",
+    }),
+    ("benedict_wong", {
+        "wong": "costume",
+        "benedict wong": "actor",
+    }),
+    ("paul_rudd", {
+        "ant-man": "costume",
+        "ant man": "costume",
+        "scott lang": "costume",
+        "paul rudd": "actor",
+    }),
+    ("anthony_mackie", {
+        "falcon": "costume",
+        "sam wilson": "costume",
+        "captain america sam": "costume",
+        "anthony mackie": "actor",
+    }),
 ]
 
 CHARACTER_DISPLAY = {
@@ -119,6 +185,18 @@ CHARACTER_DISPLAY = {
     "jon_favreau": "Jon Favreau / Happy Hogan",
     "jake_gyllenhaal": "Jake Gyllenhaal / Mysterio",
     "jacob_batalon": "Jacob Batalon / Ned Leeds",
+    "chadwick_boseman": "Chadwick Boseman / Black Panther / T'Challa",
+    "benedict_cumberbatch": "Benedict Cumberbatch / Doctor Strange",
+    "elizabeth_olsen": "Elizabeth Olsen / Scarlet Witch / Wanda Maximoff",
+    "tom_hiddleston": "Tom Hiddleston / Loki",
+    "chris_pratt": "Chris Pratt / Star-Lord / Peter Quill",
+    "zoe_saldana": "Zoe Saldana / Gamora",
+    "karen_gillan": "Karen Gillan / Nebula",
+    "brie_larson": "Brie Larson / Captain Marvel / Carol Danvers",
+    "jeremy_renner": "Jeremy Renner / Hawkeye / Clint Barton",
+    "benedict_wong": "Benedict Wong / Wong",
+    "paul_rudd": "Paul Rudd / Ant-Man / Scott Lang",
+    "anthony_mackie": "Anthony Mackie / Falcon / Sam Wilson",
 }
 
 
@@ -136,6 +214,10 @@ ACTOR_PHRASES = [
     r"\bin street clothes\b",
     r"\b(casually|street clothes|out of costume|out of the suit|no costume|without (the )?(costume|suit|armor))\b",
     r"\b(as (a |the )?person|as himself|as herself|real life|in real life)\b",
+    # Informal settings where it doesn't make sense to be in costume
+    r"\b(at (a |the )?(bar|coffee shop|cafe|restaurant|party|concert|beach|park|grocery store|store|hotel|home|house))\b",
+    # Explicit "in real life" / "without the suit" etc
+    r"\b(without (the )?(suit|armor|cape|helmet))\b",
 ]
 
 
