@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.models import Conversation, Memory, Turn, Twin, User
+from sqlalchemy.orm import selectinload
 from app.db.session import AsyncSessionLocal
 from app.services.llm import OllamaClient
 from app.services.look import LookService
@@ -231,7 +232,11 @@ class TelegramBot:
     # Helpers
     # ------------------------------------------------------------------
     async def _get_user(self, db: AsyncSession, telegram_id: int) -> User | None:
-        stmt = select(User).where(User.telegram_id == telegram_id)
+        stmt = (
+            select(User)
+            .where(User.telegram_id == telegram_id)
+            .options(selectinload(User.twin))
+        )
         return (await db.execute(stmt)).scalar_one_or_none()
 
     async def _send_typing(self, update: Update) -> None:
@@ -831,7 +836,7 @@ class TelegramBot:
                 parse_mode=ParseMode.MARKDOWN,
             )
 
-    async def _apply_persona_preset(self, user, preset: dict, db: AsyncSessionLocal) -> None:
+    async def _apply_persona_preset(self, user, preset: dict, db: AsyncSession) -> None:
         """Apply a persona preset to the user's twin and persist."""
         if preset["persona_prompt"] is not None:
             user.twin.persona_prompt = preset["persona_prompt"]
