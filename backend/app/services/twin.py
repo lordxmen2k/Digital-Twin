@@ -626,6 +626,13 @@ class TwinService:
     def _pick_aspect_ratio(self, text: str) -> str:
         """Pick the right aspect ratio based on what the user is asking for."""
         text_lower = text.lower()
+        # Two-subject shots need vertical to fit both — portrait orientation
+        # gives more room for stacked composition than landscape would.
+        if re.search(
+            r"\b(you (and|with)|us (together|both)|me and|both of you|the two of you|you two)\b",
+            text_lower,
+        ):
+            return "3:4"
         # Portrait / selfie / me
         if re.search(r"\b(selfie|portrait|me|myself|headshot|my face)\b", text_lower):
             return "3:4"  # Slightly taller than square, good for portraits
@@ -664,9 +671,11 @@ class TwinService:
                     "an AI image model. Follow these rules:\n"
                     "1. Be specific about subject, setting, lighting, style, mood\n"
                     "2. Mention composition (wide shot, close-up, portrait, etc.)\n"
-                    "3. Specify photorealistic style unless they say otherwise\n"
+                    "3. ALWAYS specify photorealistic, cinematic, 4k — NEVER "
+                    "cartoonish, illustration, anime, comic, painterly, sketch, "
+                    "stylized, or 3D-render. The user wants photo realism.\n"
                     "4. Output ONLY the prompt text, no preamble, no quotes\n"
-                    "5. Keep it under 80 words\n"
+                    "5. Keep it under 100 words\n"
                     "6. If the request is ambiguous, pick a reasonable interpretation\n"
                     "7. NEVER include text like 'no text' or 'without text' unless the user asked\n"
                     "8. NEVER include 'as an AI' or meta-references\n"
@@ -677,13 +686,24 @@ class TwinService:
                     "a black bat suit). Use the persona's classic visual identity.\n"
                     "10. For selfie/portrait requests, default to close-up, head and "
                     "shoulders, eye contact with camera, natural lighting unless told "
-                    "otherwise.\n\n"
+                    "otherwise.\n"
+                    "11. TWO-SUBJECT requests (the user mentions 'you and X', 'us', "
+                    "'with X', 'me and X', 'both of you'): include BOTH subjects "
+                    "clearly in the frame. Describe each subject's visual identity "
+                    "fully. Use a wider composition (medium shot, two-shot) so "
+                    "both fit. Make them naturally posed together, looking at the "
+                    "camera or interacting.\n"
+                    "12. If the user names another character (e.g. 'Stark', "
+                    "'Batman', 'Tony Stark', 'MJ', 'Aunt May', 'Thor'), describe "
+                    "that character with their classic visual identity too — not "
+                    "a generic person. The persona is who the twin is, but other "
+                    "named characters should also be recognizable.\n\n"
                     f"Context: {context}\n\n"
                     f"User request: {user_request}\n\n"
                     "Image prompt:"
                 ),
                 temperature=0.7,
-                max_tokens=200,
+                max_tokens=250,
             )
             prompt = detailed.strip().strip('"').strip("'") or user_request
         except Exception as e:
