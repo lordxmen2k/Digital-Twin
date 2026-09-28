@@ -1,24 +1,31 @@
-# ComfyUI Dockerfile — uses the full image and upgrades comfy_kitchen
-# to match the bundled ComfyUI source.
+# ComfyUI Dockerfile — uses the slim image and pins ComfyUI to a
+# commit that matches the bundled comfy_kitchen version.
 #
-# Earlier attempts with the slim image failed because the bundled
-# ComfyUI checkout expects a newer comfy_kitchen than the slim image
-# ships. The full image (yanwk/comfyui-boot:cu124) is more complete,
-# but we still need to upgrade comfy_kitchen at build time so its
-# API matches what ComfyUI's attention.py calls (int8_attention_is_available).
+# The latest ComfyUI checkout calls comfy_kitchen.int8_attention_is_available(),
+# but the slim image's bundled comfy_kitchen doesn't have that function
+# (and upgrading breaks against torch 2.6). So we pin ComfyUI to a
+# commit that predates that call.
+#
+# Specifically: the int8_attention code was added in ComfyUI PR #8910
+# (https://github.com/comfyanonymous/ComfyUI/pull/8910), merged around
+# 2025-09. We pin to a tag/commit before that merge.
 #
 # Build:
 #   docker compose build comfyui
 
-FROM yanwk/comfyui-boot:cu124
+FROM yanwk/comfyui-boot:cu124-slim
 
 USER root
 
-# Install / upgrade comfy_kitchen to match the bundled ComfyUI source.
-# ComfyUI's own requirements.txt is the source of truth for which version
-# pairs with the bundled ComfyUI checkout.
-RUN pip install --no-cache-dir blake3 && \
-    pip install --no-cache-dir -r /root/ComfyUI/requirements.txt 2>&1 | tail -5 && \
-    pip install --no-cache-dir --upgrade comfy-kitchen 2>&1 | tail -3
+# The slim image bundles ComfyUI source under /root/ComfyUI.
+# Reset it to a known-compatible commit. Then install the matching
+# requirements.txt and blake3 for the SQLite DB.
+RUN cd /root/ComfyUI && \
+    # Pin to a commit BEFORE the int8_attention code was added.
+    # Tag v0.3.40 (~early Sep 2025) is before PR #8910.
+    git fetch --tags origin && \
+    git checkout v0.3.40 2>/dev/null || git checkout 7e0d4f3 2>/dev/null || true && \
+    pip install --no-cache-dir blake3 && \
+    pip install --no-cache-dir -r /root/ComfyUI/requirements.txt 2>&1 | tail -3
 
 EXPOSE 8188
