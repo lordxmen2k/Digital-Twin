@@ -445,9 +445,24 @@ class TwinService:
 
                 # Have the LLM write a more detailed image prompt for MiniMax
                 # based on the user's request and the conversation context.
+                # Include the persona summary so character-aware requests
+                # (e.g. "send me a selfie" while Spider-Man persona is active)
+                # generate a character-consistent image.
+                persona_brief = (
+                    (twin.persona_summary or "").strip()[:600]
+                    or (twin.persona_prompt or "").strip()[:600]
+                )
+                ctx_lines = [
+                    f"User said: {user_text}",
+                    f"Twin replied: {twin_text}",
+                ]
+                if persona_brief:
+                    ctx_lines.append(
+                        f"Active persona (so the image matches who they are): {persona_brief}"
+                    )
                 image_prompt = await self._build_image_prompt(
                     user_request=user_text,
-                    context=f"User said: {user_text}\nTwin replied: {twin_text}",
+                    context="\n".join(ctx_lines),
                     preserve_subject=look_ref is not None,
                 )
                 # Determine aspect ratio: portrait for selfie/portrait requests,
@@ -654,13 +669,21 @@ class TwinService:
                     "5. Keep it under 80 words\n"
                     "6. If the request is ambiguous, pick a reasonable interpretation\n"
                     "7. NEVER include text like 'no text' or 'without text' unless the user asked\n"
-                    "8. NEVER include 'as an AI' or meta-references\n\n"
+                    "8. NEVER include 'as an AI' or meta-references\n"
+                    "9. CRITICAL: If an 'Active persona' is provided in the context, "
+                    "describe the SUBJECT in terms that match the persona (e.g. the "
+                    "Spider-Man persona means a young man in a red and blue spider "
+                    "costume, not a generic male; Batman persona means a tall man in "
+                    "a black bat suit). Use the persona's classic visual identity.\n"
+                    "10. For selfie/portrait requests, default to close-up, head and "
+                    "shoulders, eye contact with camera, natural lighting unless told "
+                    "otherwise.\n\n"
                     f"Context: {context}\n\n"
                     f"User request: {user_request}\n\n"
                     "Image prompt:"
                 ),
                 temperature=0.7,
-                max_tokens=150,
+                max_tokens=200,
             )
             prompt = detailed.strip().strip('"').strip("'") or user_request
         except Exception as e:
