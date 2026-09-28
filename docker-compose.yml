@@ -242,7 +242,10 @@ services:
   # UI:  http://localhost:8188  (full ComfyUI workflow editor)
   # API: http://comfyui:8188     (called by backend for /image and selfies)
   comfyui:
-    image: yanwk/comfyui-boot:cu124-slim
+    build:
+      context: .
+      dockerfile: Dockerfile.comfyui
+    image: twin-comfyui:latest
     container_name: twin-comfyui
     restart: unless-stopped
     # NVIDIA GPU passthrough — same setup as the Ollama service.
@@ -260,7 +263,7 @@ services:
       CLI_ARGS: "--listen 0.0.0.0 --port 8188 --disable-auto-launch"
       # Pre-bake SDXL + realistic fine-tunes on first boot via init script.
     volumes:
-      - comfyui_data:/home/user/ComfyUI
+      - comfyui_data:/root/ComfyUI
       - ./docker/comfyui-init.sh:/docker-entrypoint-init.d/01-init.sh:ro
     ports:
       - "8188:8188"

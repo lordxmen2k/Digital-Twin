@@ -16,7 +16,7 @@ echo "[comfyui-init] Installing blake3 (ComfyUI SQLite DB dep)..."
 /usr/bin/python3 -m pip install --quiet --no-cache-dir blake3 2>&1 | tail -3 || \
     echo "[comfyui-init] WARN: blake3 install failed, ComfyUI may not start"
 
-CKPT_DIR="/home/user/ComfyUI/models/checkpoints"
+CKPT_DIR="/root/ComfyUI/models/checkpoints"
 
 mkdir -p "$CKPT_DIR"
 

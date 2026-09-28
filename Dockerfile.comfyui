@@ -1,0 +1,34 @@
+# ComfyUI Dockerfile — extends the official slim image with our deps
+# The slim image ships without blake3, which ComfyUI needs for its
+# new local SQLite database. This Dockerfile installs blake3 (and any
+# future missing deps) before ComfyUI starts.
+#
+# Build:
+#   docker compose build comfyui
+#
+# Why not just use the full image?
+#   The full image is ~30GB. Our image is ~8GB plus the SDXL weights
+#   we download at runtime. Saves 22GB per host.
+#
+# Why not fix via init script?
+#   The official ComfyUI entrypoint runs the init scripts THEN starts
+#   ComfyUI, but our blake3 install in the init script can't reach the
+#   right Python env. Installing in the Dockerfile is reliable.
+
+FROM yanwk/comfyui-boot:cu124-slim
+
+USER root
+
+# Install blake3 (ComfyUI SQLite DB dep) and any other missing deps
+# we discover over time. --no-cache keeps the layer small.
+RUN pip install --no-cache-dir \
+    blake3 \
+    # Add future deps here as we discover them:
+    # accelerate \
+    # safetensors \
+
+# Default port for the API and UI
+EXPOSE 8188
+
+# Use the entrypoint from the base image (starts ComfyUI on port 8188).
+# We override listen address via CLI_ARGS env var in docker-compose.yml.
