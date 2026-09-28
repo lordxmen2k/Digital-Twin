@@ -18,7 +18,7 @@ import structlog
 from sqlalchemy import select
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.error import Conflict
+from telegram.error import BadRequest, Conflict
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -58,6 +58,48 @@ from app.services.persona_modes import (
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def _md_escape(text: str) -> str:
+    """Escape special Markdown chars so voice names like 'English_Friendly_Guy'
+    don't break the parser.
+
+    Telegram's Markdown parser treats `_*[]` as markup. If they appear
+    inside a string they're meant to be literal, Telegram sees an unclosed
+    entity and BadRequest 400s.
+
+    Used for any user / DB-derived string interpolated into a Markdown
+    message. Bot-authored formatting (intentional *bold*, _italic_) is
+    fine and shouldn't be escaped by this function.
+    """
+    if not text:
+        return text
+    # Escape each special char individually. We do NOT touch backticks
+    # because the bot uses them for code paths in HELP_TEXT.
+    for ch in ("_", "*", "[", "]", "`"):
+        text = text.replace(ch, "\\" + ch)
+    return text
+
+
+async def _safe_reply(update, text: str, **kwargs):
+    """send_message wrapper that retries with plain text if Markdown fails.
+
+    Voice names, preset names, and any DB-derived string can contain
+    underscores or asterisks that break Telegram's Markdown parser.
+    Falling back to plain text keeps the bot responsive even when our
+    formatting assumptions break.
+    """
+    parse_mode = kwargs.pop("parse_mode", ParseMode.MARKDOWN)
+    try:
+        return await update.effective_chat.send_message(
+            text, parse_mode=parse_mode, **kwargs
+        )
+    except BadRequest as e:
+        if "parse entities" in str(e).lower() or "can't find end" in str(e).lower():
+            logger.warning("md_parse_failed_retry_plain", error=str(e), text_preview=text[:100])
+            # Retry without parse_mode — Telegram renders it as plain text.
+            return await update.effective_chat.send_message(text, **kwargs)
+        raise
 
 
 HELP_TEXT = """🎙️ *Your Digital Twin*
@@ -329,8 +371,9 @@ class TelegramBot:
         async with AsyncSessionLocal() as db:
             user = await self._get_user(db, update.effective_user.id)
             current = user.twin.current_voice_name if user and user.twin else "?"
-        await update.effective_chat.send_message(
-            f"🎙️ *Current voice:* {current}\n\nPick a new voice:",
+        await _safe_reply(
+            update,
+            f"🎙️ *Current voice:* {_md_escape(current)}\n\nPick a new voice:",
             reply_markup=reply_markup,
             parse_mode=ParseMode.MARKDOWN,
         )
