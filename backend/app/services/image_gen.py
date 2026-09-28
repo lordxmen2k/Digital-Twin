@@ -73,6 +73,12 @@ def _sanitize_prompt_for_retry(prompt: str) -> str:
     original prompt. Result is always appended with a wholesome anchor
     phrase so the API knows we want a non-violent, family-friendly
     scene even after sanitization.
+
+    IMPORTANT: MiniMax's filter flags copyrighted character descriptions
+    even when rewritten ("red and blue spider-themed costume" still
+    triggers because it describes Spider-Man visually). So on retry we
+    also strip any color/costume descriptions that follow the character
+    name pattern and replace with bare 'people' / 'a person'.
     """
     import re
 
@@ -81,6 +87,35 @@ def _sanitize_prompt_for_retry(prompt: str) -> str:
     # Replace character names first (longer phrases before shorter ones)
     for pattern, replacement in _CHARACTER_NAME_REPLACEMENTS:
         sanitized = re.sub(pattern, replacement, sanitized, flags=re.IGNORECASE)
+
+    # Strip the costume description itself — words that follow our
+    # character replacement pattern (red-and-gold armored suit, bat-themed
+    # cape, spider-themed costume, etc.) are visual fingerprints of
+    # copyrighted characters. Drop them.
+    sanitized = re.sub(
+        r"\b(in|with|wearing)\s+(a|an)\s+(red[- ]and[- ](?:gold|blue|yellow)\s+\w+\s+suit|"
+        r"black\s+\w+\s+suit|bat[- ]themed\s+\w+|spider[- ]themed\s+\w+|"
+        r"star[- ]spangled\s+\w+|tactical\s+\w+|armored\s+\w+|"
+        r"\w+[- ]themed\s+\w+)\b",
+        r"\1 neutral clothes",
+        sanitized,
+        flags=re.IGNORECASE,
+    )
+
+    # Catch any leftover costume fingerprint phrases (e.g. "spider-themed
+    # costume with full face mask" remaining from the character replacement).
+    sanitized = re.sub(
+        r"\b\w+[- ]themed\s+(costume|outfit|armor|suit|uniform)\b",
+        "neutral clothes",
+        sanitized,
+        flags=re.IGNORECASE,
+    )
+    sanitized = re.sub(
+        r"\b(with|and|has)\s+full face mask\b",
+        "",
+        sanitized,
+        flags=re.IGNORECASE,
+    )
 
     # Remove violence words
     for word in _VIOLENCE_WORDS:
@@ -91,16 +126,28 @@ def _sanitize_prompt_for_retry(prompt: str) -> str:
             flags=re.IGNORECASE,
         )
 
+    # Drop overly specific superhero visual cues that trip the filter
+    sanitized = re.sub(
+        r"\b(red[- ]and[- ]blue|red[- ]and[- ]gold|star[- ]spangled|cape)\b",
+        "",
+        sanitized,
+        flags=re.IGNORECASE,
+    )
+
     # Collapse extra whitespace
     sanitized = re.sub(r"\s+", " ", sanitized).strip()
 
-    # Append wholesome anchor
-    if not sanitized.lower().endswith(("peaceful", "family-friendly", "wholesome")):
-        sanitized = (
-            sanitized
-            + " Smiling, relaxed pose, natural daylight, wholesome family-friendly scene, "
-            + "no violence, no weapons, no conflict, no text in the image."
-        )
+    # Append a strong wholesome anchor. MiniMax's filter is conservative;
+    # we double-down on the language so the moderation layer is confident
+    # we want a clean, family-friendly, generic-people scene.
+    sanitized = (
+        "Photorealistic cinematic photograph. " + sanitized + " "
+        + "Friendly, smiling, relaxed casual posture. "
+        + "Natural daylight, soft focus background, shallow depth of field. "
+        + "Family-friendly wholesome scene, no violence, no weapons, "
+        + "no conflict, no action poses, no copyrighted characters, "
+        + "no recognizable celebrity likeness, no text, no logos."
+    )
 
     return sanitized
 
