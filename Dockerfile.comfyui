@@ -5,15 +5,13 @@
 #      was incompatible with the bundled ComfyUI checkout).
 #   2. We pre-download SDXL weights at BUILD TIME so they're in the image.
 #      The init script approach didn't work because ComfyUI's entrypoint
-#      starts before /docker-entrypoint-init.d/ runs, so any model files
-#      downloaded then were never seen by ComfyUI's first workflow.
+#      starts before /docker-entrypoint-init.d/ runs.
 #
 # Build:
 #   docker compose build comfyui
 #
-# Note: this builds a ~14GB image. To skip the model download (use an
-# external volume with pre-existing weights), set COMFYUI_SKIP_DOWNLOAD=1
-# in docker-compose.yml or as a build arg.
+# To skip the download (e.g. using existing volume with weights), pass:
+#   --build-arg COMFYUI_SKIP_DOWNLOAD=1
 
 FROM yanwk/comfyui-boot:cu128-slim
 
@@ -23,31 +21,14 @@ USER root
 RUN pip install --no-cache-dir blake3
 
 # Pre-download SDXL weights at build time so the image works on first boot.
-# Default behavior: download both SDXL base and Juggernaut XL.
-# To skip (use existing volume), pass --build-arg COMFYUI_SKIP_DOWNLOAD=1.
-# We use Python urllib (always present in slim image) instead of wget/curl
-# to avoid the rpm/debian package manager guessing game.
+# Uses a separate Python script (docker/download_sdxl.py) to avoid the
+# multi-line inline-python Dockerfile parsing problem.
 ARG COMFYUI_SKIP_DOWNLOAD=0
 ARG CKPT_DIR=/root/ComfyUI/models/checkpoints
-RUN mkdir -p "${CKPT_DIR}" && \
-    if [ "${COMFYUI_SKIP_DOWNLOAD}" != "1" ]; then \
-        python3 -c "
-import urllib.request, sys, os
-urls = {
-    'sd_xl_base_1.0.safetensors': 'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors',
-    'juggernautXL_v9.safetensors': 'https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/juggernautXL_v9.safetensors',
-}
-ckpt_dir = os.environ.get('CKPT_DIR', '/root/ComfyUI/models/checkpoints')
-for name, url in urls.items():
-    dest = os.path.join(ckpt_dir, name)
-    if os.path.exists(dest):
-        print(f'[skip] {name} already exists at {dest}')
-        continue
-    print(f'[download] {name} from {url}')
-    print(f'           -> {dest}')
-    urllib.request.urlretrieve(url, dest)
-    print(f'[done] {name} ({os.path.getsize(dest) / 1024**3:.1f} GB)')
-" ; \
+COPY docker/download_sdxl.py /tmp/download_sdxl.py
+RUN if [ "${COMFYUI_SKIP_DOWNLOAD}" != "1" ]; then \
+        CKPT_DIR="${CKPT_DIR}" python3 /tmp/download_sdxl.py && \
+        rm /tmp/download_sdxl.py; \
     else \
         echo "=== COMFYUI_SKIP_DOWNLOAD=1 — skipping model download ==="; \
     fi
