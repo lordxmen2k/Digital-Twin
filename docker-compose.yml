@@ -210,13 +210,24 @@ services:
       LOG_LEVEL: INFO
     ports:
       - "8000:8000"
-    # Bind-mount persona reference photos so they survive container rebuilds.
-    # Used to serve real photos of named MCU characters (Spider-Man, MJ,
-    # Aunt May, etc.) instead of relying on SDXL to draw their faces —
-    # which it can't do reliably. Download photos into ./backend/data/
-    # persona_refs/ on the host and they appear at this path in the container.
+    # Persist ALL local model caches + persona refs across container rebuilds.
+    # Without these bind-mounts, every recreate re-downloads the Whisper
+    # model (~75 MB from HuggingFace) and re-fetches TTS voice samples.
+    #
+    # - persona_refs:    downloaded photos for MCU character lookups
+    # - whisper cache:   faster-whisper model + segment cache
+    # - tts cache:       Piper/MiniMax voice samples + model files
+    # - huggingface:     HF hub cache (some libs use this path instead)
+    #
+    # Note: named volumes (comfyui_data, ollama_data) are already in place
+    # for ComfyUI and Ollama — those don't need host bind-mounts.
     volumes:
       - ./backend/data/persona_refs:/app/backend/data/persona_refs:rw
+      - ./backend/.cache/whisper:/app/backend/.cache/whisper:rw
+      - ./backend/.cache/tts:/app/backend/.cache/tts:rw
+      - ./backend/.cache/huggingface:/home/app/.cache/huggingface:rw
+
+  # ── Frontend ──────────────────────────────────────────────────────────────
 
   # ── Frontend ──────────────────────────────────────────────────────────────
   # Builds from ./Dockerfile.frontend. The NEXT_PUBLIC_API_URL must be set
