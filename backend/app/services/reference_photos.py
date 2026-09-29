@@ -24,10 +24,11 @@ from typing import Optional
 
 REF_PHOTOS_DIR = Path("/app/backend/data/persona_refs")
 
-# Each entry maps slug -> { alias: default_context }
-# default_context is "costume" or "actor" — used when the user doesn't
-# explicitly say one. Order matters: first alias hit wins.
-CHARACTER_ALIASES = [
+# Per-persona character alias tables. Each persona maps to a list of
+# (slug, {alias: default_context}) entries. Order matters: first alias hit wins.
+# Characters can appear in multiple personas — that's fine, photos just live in
+# each persona's folder.
+CHARACTER_ALIASES_SPIDER_MAN = [
     # Spider-Man trio (most-requested)
     ("tom_holland", {
         # character name -> costume (Spider-Man in suit)
@@ -197,6 +198,336 @@ CHARACTER_DISPLAY = {
     "benedict_wong": "Benedict Wong / Wong",
     "paul_rudd": "Paul Rudd / Ant-Man / Scott Lang",
     "anthony_mackie": "Anthony Mackie / Falcon / Sam Wilson",
+    # Iron Man persona characters
+    "gwyneth_paltrow": "Gwyneth Paltrow / Pepper Potts",
+    "don_cheadle": "Don Cheadle / War Machine / Rhodey",
+    "paul_bettany": "Paul Bettany / Vision",
+    "james_spader": "James Spader / Ultron",
+    "josh_brolin": "Josh Brolin / Thanos",
+    # Batman persona characters
+    "christian_bale": "Christian Bale / Batman",
+    "michael_caine": "Michael Caine / Alfred Pennyworth",
+    "heath_ledger": "Heath Ledger / Joker",
+    "anne_hathaway": "Anne Hathaway / Catwoman / Selina Kyle",
+    "ben_affleck": "Ben Affleck / Batman (DCEU)",
+    "robert_pattinson": "Robert Pattinson / Batman (The Batman 2022)",
+    "tom_hardy": "Tom Hardy / Bane",
+    "heath_ledger_joker": "Heath Ledger as Joker (The Dark Knight)",
+    # Wonder Woman persona characters
+    "gal_gadot": "Gal Gadot / Wonder Woman / Diana Prince",
+    "chris_pine": "Chris Pine / Steve Trevor",
+    "connie_nielsen": "Connie Nielsen / Queen Hippolyta",
+    "kristen_wiig": "Kristen Wiig / Cheetah / Barbara Minerva",
+    "robin_wright": "Robin Wright / Antiope",
+    # Doctor Who persona characters
+    "jodie_whittaker": "Jodie Whittaker / The Doctor (13th)",
+    "david_tennant": "David Tennant / The Doctor (10th)",
+    "matt_smith": "Matt Smith / The Doctor (11th)",
+    "peter_capaldi": "Peter Capaldi / The Doctor (12th)",
+    "billie_piper": "Billie Piper / Rose Tyler",
+    "sacha_dhawan": "Sacha Dhawan / The Master",
+    "david_tennant_meta": "David Tennant (variant)",
+    # Gandalf / Lord of the Rings characters
+    "ian_mckellen": "Ian McKellen / Gandalf",
+    "martin_freeman": "Martin Freeman / Bilbo Baggins",
+    "elijah_wood": "Elijah Wood / Frodo Baggins",
+    "viggo_mortensen": "Viggo Mortensen / Aragorn",
+    "christopher_lee": "Christopher Lee / Saruman",
+    "cate_blanchett": "Cate Blanchett / Galadriel",
+    "sean_astin": "Sean Astin / Samwise Gamgee",
+    "john_rhys_davies": "John Rhys-Davies / Gimli",
+    # Jack Sparrow characters
+    "johnny_depp": "Johnny Depp / Captain Jack Sparrow",
+    "keira_knightley": "Keira Knightley / Elizabeth Swann",
+    "orlando_bloom": "Orlando Bloom / Will Turner",
+    "geoffrey_rush": "Geoffrey Rush / Hector Barbossa",
+    "kevin_mcnally": "Kevin McNally / Joshamee Gibbs",
+    "bill_nighy": "Bill Nighy / Davy Jones",
+    "javier_bardem": "Javier Bardem / Captain Salazar",
+    "stellan_skarsgard": "Stellan Skarsgård / Captain Teague",
+    # Sherlock characters
+    "benedict_cumberbatch_sherlock": "Benedict Cumberbatch / Sherlock Holmes (BBC)",
+    "martin_freeman_sherlock": "Martin Freeman / Dr. John Watson",
+    "mark_gatiss": "Mark Gatiss / Mycroft Holmes",
+    "andrew_scott": "Andrew Scott / Jim Moriarty",
+    "lara_pulver": "Lara Pulver / Irene Adler",
+    "rupert_graves": "Rupert Graves / Inspector Lestrade",
+}
+
+# ─────────────────────────────────────────────────────────────────────
+# Aliases for OTHER personas (minimal starter set; populate photos later)
+# ─────────────────────────────────────────────────────────────────────
+
+CHARACTER_ALIASES_IRON_MAN = [
+    ("robert_downey_jr", {
+        "iron man": "costume",
+        "tony stark": "costume",
+        "robert downey": "actor",
+        "robert downey jr": "actor",
+        "rdj": "actor",
+    }),
+    ("gwyneth_paltrow", {
+        "pepper potts": "costume",  # Pepper in Stark tech
+        "pepper": "costume",
+        "gwyneth paltrow": "actor",
+    }),
+    ("jon_favreau", {
+        "happy hogan": "costume",
+        "happy": "costume",
+        "jon favreau": "actor",
+    }),
+    ("don_cheadle", {
+        "war machine": "costume",
+        "rhodey": "costume",
+        "james rhodes": "costume",
+        "don cheadle": "actor",
+    }),
+    ("paul_bettany", {
+        "vision": "costume",
+        "paul bettany": "actor",
+    }),
+    ("james_spader", {
+        "ultron": "costume",
+        "james spader": "actor",
+    }),
+    ("josh_brolin", {
+        "thanos": "costume",
+        "josh brolin": "actor",
+    }),
+]
+
+CHARACTER_ALIASES_BATMAN = [
+    ("christian_bale", {
+        "batman": "costume",
+        "bruce wayne": "costume",
+        "dark knight": "costume",
+        "christian bale": "actor",
+    }),
+    ("michael_caine", {
+        "alfred": "costume",  # Alfred always in formal wear
+        "alfred pennyworth": "costume",
+        "michael caine": "actor",
+    }),
+    ("heath_ledger", {
+        "joker": "costume",
+        "heath ledger": "actor",
+    }),
+    ("anne_hathaway", {
+        "catwoman": "costume",
+        "selina kyle": "costume",
+        "anne hathaway": "actor",
+    }),
+    ("ben_affleck", {
+        "batman ben": "costume",  # disambiguate from "batman" alone
+        "bruce wayne ben": "costume",
+        "ben affleck": "actor",
+    }),
+    ("robert_pattinson", {
+        "robert pattinson batman": "costume",
+        "robert pattinson": "actor",
+    }),
+    ("tom_hardy", {
+        "bane": "costume",
+        "tom hardy": "actor",
+    }),
+    ("heath_ledger_joker", {
+        "dark knight joker": "costume",
+    }),
+]
+
+CHARACTER_ALIASES_WONDER_WOMAN = [
+    ("gal_gadot", {
+        "wonder woman": "costume",
+        "diana prince": "costume",
+        "diana": "costume",
+        "gal gadot": "actor",
+    }),
+    ("chris_pine", {
+        "steve trevor": "costume",  # pilot uniform
+        "chris pine": "actor",
+    }),
+    ("connie_nielsen", {
+        "hippolyta": "costume",
+        "queen hippolyta": "costume",
+        "connie nielsen": "actor",
+    }),
+    ("kristen_wiig", {
+        "cheetah": "costume",
+        "barbara minerva": "costume",
+        "kristen wiig": "actor",
+    }),
+    ("robin_wright", {
+        "antiope": "costume",
+        "robin wright": "actor",
+    }),
+]
+
+CHARACTER_ALIASES_DOCTOR_WHO = [
+    ("jodie_whittaker", {
+        "doctor who": "costume",  # the default modern Doctor
+        "the doctor": "costume",
+        "doctor": "costume",
+        "jodie whittaker": "actor",
+    }),
+    ("david_tennant", {
+        "tenth doctor": "costume",
+        "david tennant": "actor",
+    }),
+    ("matt_smith", {
+        "eleventh doctor": "costume",
+        "matt smith": "actor",
+    }),
+    ("peter_capaldi", {
+        "twelfth doctor": "costume",
+        "peter capaldi": "actor",
+    }),
+    ("billie_piper", {
+        "rose tyler": "costume",
+        "rose": "costume",
+        "billie piper": "actor",
+    }),
+    ("david_tennant_meta", {
+        "tennant": "costume",
+    }),
+    ("sacha_dhawan", {
+        "the master": "costume",
+        "master": "costume",
+        "sacha dhawan": "actor",
+    }),
+]
+
+CHARACTER_ALIASES_GANDALF = [
+    ("ian_mckellen", {
+        "gandalf": "costume",
+        "gandalf the grey": "costume",
+        "gandalf the white": "costume",
+        "ian mckellen": "actor",
+    }),
+    ("martin_freeman", {
+        "bilbo": "costume",
+        "bilbo baggins": "costume",
+        "martin freeman": "actor",
+    }),
+    ("elijah_wood", {
+        "frodo": "costume",
+        "frodo baggins": "costume",
+        "elijah wood": "actor",
+    }),
+    ("viggo_mortensen", {
+        "aragorn": "costume",
+        "strider": "costume",
+        "viggo mortensen": "actor",
+    }),
+    ("christopher_lee", {
+        "saruman": "costume",
+        "saruman the white": "costume",
+        "christopher lee": "actor",
+    }),
+    ("cate_blanchett", {
+        "galadriel": "costume",
+        "cate blanchett": "actor",
+    }),
+    ("sean_astin", {
+        "samwise": "costume",
+        "sam": "costume",
+        "sean astin": "actor",
+    }),
+    ("john_rhys_davies", {
+        "gimli": "costume",
+        "john rhys-davies": "actor",
+    }),
+]
+
+CHARACTER_ALIASES_JACK_SPARROW = [
+    ("johnny_depp", {
+        "jack sparrow": "costume",
+        "captain jack sparrow": "costume",
+        "jack": "costume",  # context-dependent but OK in this persona
+        "johnny depp": "actor",
+    }),
+    ("keira_knightley", {
+        "elizabeth swann": "costume",
+        "elizabeth": "costume",
+        "keira knightley": "actor",
+    }),
+    ("orlando_bloom", {
+        "will turner": "costume",
+        "will": "costume",
+        "orlando bloom": "actor",
+    }),
+    ("geoffrey_rush", {
+        "barbossa": "costume",
+        "hector barbossa": "costume",
+        "geoffrey rush": "actor",
+    }),
+    ("kevin_mcnally", {
+        "gibbs": "costume",
+        "joshamee gibbs": "costume",
+        "kevin mcnally": "actor",
+    }),
+    ("bill_nighy", {
+        "davy jones": "costume",
+        "bill nighy": "actor",
+    }),
+    ("javier_bardem", {
+        "salazar": "costume",
+        "captain salazar": "costume",
+        "javier bardem": "actor",
+    }),
+    ("stellan_skarsgard", {
+        "teague": "costume",
+        "captain teague": "costume",
+        "stellan skarsgard": "actor",
+    }),
+]
+
+CHARACTER_ALIASES_SHERLOCK = [
+    ("benedict_cumberbatch_sherlock", {
+        "sherlock holmes": "costume",
+        "sherlock": "costume",
+        "sherlock bbc": "costume",
+        "holmes": "costume",
+        "benedict cumberbatch": "actor",
+    }),
+    ("martin_freeman_sherlock", {
+        "watson": "costume",  # John Watson in suit
+        "john watson": "costume",
+        "dr watson": "costume",
+        "martin freeman": "actor",
+    }),
+    ("mark_gatiss", {
+        "mycroft": "costume",
+        "mycroft holmes": "costume",
+        "mark gatiss": "actor",
+    }),
+    ("andrew_scott", {
+        "moriarty": "costume",
+        "professor moriarty": "costume",
+        "jim moriarty": "costume",
+        "andrew scott": "actor",
+    }),
+    ("lara_pulver", {
+        "irene adler": "costume",
+        "irene": "costume",
+        "lara pulver": "actor",
+    }),
+    ("rupert_graves", {
+        "lestrade": "costume",
+        "inspector lestrade": "costume",
+        "rupert graves": "actor",
+    }),
+]
+
+# Top-level dispatch
+PERSONA_CHARACTERS: dict[str, list] = {
+    "spider-man": CHARACTER_ALIASES_SPIDER_MAN,
+    "iron-man": CHARACTER_ALIASES_IRON_MAN,
+    "batman": CHARACTER_ALIASES_BATMAN,
+    "wonder-woman": CHARACTER_ALIASES_WONDER_WOMAN,
+    "doctor-who": CHARACTER_ALIASES_DOCTOR_WHO,
+    "gandalf": CHARACTER_ALIASES_GANDALF,
+    "jack-sparrow": CHARACTER_ALIASES_JACK_SPARROW,
+    "sherlock": CHARACTER_ALIASES_SHERLOCK,
 }
 
 
@@ -221,8 +552,14 @@ ACTOR_PHRASES = [
 ]
 
 
-def find_character(user_text: str) -> Optional[tuple[str, str]]:
+def find_character(
+    user_text: str, persona_slug: str = "spider-man"
+) -> Optional[tuple[str, str]]:
     """Return (slug, default_context) for the first matching alias, or None.
+
+    Looks up aliases for the given persona only. The persona determines which
+    characters are recognized (e.g. asking for "Iron Man" in the Batman
+    persona won't match).
 
     default_context is "costume" or "actor" — picked per alias (e.g.
     "Iron Man" -> ("robert_downey_jr", "costume"), "Tom Holland" ->
@@ -231,12 +568,18 @@ def find_character(user_text: str) -> Optional[tuple[str, str]]:
     or "in costume".
     """
     text = _normalize(user_text)
-    for slug, alias_map in CHARACTER_ALIASES:
+    aliases = PERSONA_CHARACTERS.get(persona_slug, [])
+    for slug, alias_map in aliases:
         for alias, ctx in alias_map.items():
             pattern = r"\b" + re.escape(alias) + r"\b"
             if re.search(pattern, text):
                 return slug, ctx
     return None
+
+
+def character_display(slug: str) -> str:
+    """Human-readable label for a character slug, e.g. 'Tom Holland / Spider-Man'."""
+    return CHARACTER_DISPLAY.get(slug, slug.replace("_", " ").title())
 
 
 def apply_context_override(

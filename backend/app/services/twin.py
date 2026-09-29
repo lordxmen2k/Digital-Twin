@@ -604,23 +604,35 @@ class TwinService:
             # -> actor) and can be overridden by user phrases like "in street
             # clothes" or "in costume".
             from app.services.reference_photos import (
-                CHARACTER_DISPLAY,
                 apply_context_override,
+                character_display,
                 find_character,
                 load_random_photo,
             )
-            match = find_character(user_text)
+            from app.services.persona_presets import detect_persona_slug
+            # Look up characters for the ACTIVE persona. So if the user
+            # is in the Batman persona and asks for "Iron Man", it won't
+            # match Batman's alias list — fall through to SDXL.
+            persona_slug = (
+                detect_persona_slug(twin.persona_prompt)
+                if twin and twin.persona_prompt
+                else "spider-man"
+            )
+            match = find_character(user_text, persona_slug=persona_slug)
             if match:
                 char_slug, default_context = match
                 context = apply_context_override(user_text, default_context)
                 photo_result = None
                 try:
-                    photo_result = load_random_photo(char_slug, context=context)
+                    photo_result = load_random_photo(
+                        char_slug, context=context, persona_slug=persona_slug
+                    )
                 except Exception as e:
                     logger.warning(
                         "reference_photo_load_failed",
                         error=str(e),
                         character=char_slug,
+                        persona=persona_slug,
                     )
                 if photo_result:
                     photo_bytes, mime_type = photo_result
@@ -628,10 +640,11 @@ class TwinService:
                         self.image_gen.storage_dir / f"{uuid.uuid4().hex}.jpg"
                     )
                     saved_path.write_bytes(photo_bytes)
+                    display = character_display(char_slug)
                     generated_image = GenImgResult(
                         image_bytes=photo_bytes,
                         mime_type=mime_type,
-                        prompt=f"reference photo of {CHARACTER_DISPLAY.get(char_slug, char_slug)} ({context})",
+                        prompt=f"reference photo of {display} ({context})",
                         aspect_ratio="1:1",
                         size="1024x1024",
                         generation_id=f"ref-{uuid.uuid4().hex[:8]}",
@@ -640,7 +653,7 @@ class TwinService:
                     )
                     img_row = GeneratedImage(  # DB model
                         user_id=user.id,
-                        prompt=f"reference photo of {CHARACTER_DISPLAY.get(char_slug, char_slug)} ({context})",
+                        prompt=f"reference photo of {display} ({context})",
                         user_request=user_text,
                         aspect_ratio="1:1",
                         size="1024x1024",
