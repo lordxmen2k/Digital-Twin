@@ -14,16 +14,25 @@ Two things must hold for every persona preset:
 from __future__ import annotations
 
 from app.core.config import get_settings
+from app.services.minimax_voice_catalogue import (
+    MINIMAX_VOICE_DESCRIPTIONS,
+    MINIMAX_VOICE_GENDER,
+)
 from app.services.persona_presets import PERSONA_PRESETS
 from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
 from app.services.tts import apply_persona_voices, is_piper_voice
 
 
 def _minimax_gender(voice_id: str) -> str | None:
-    for v in get_settings().curated_voices:
-        if v["id"] == voice_id:
-            return v.get("gender")
-    return None
+    """Gender from the MiniMax catalogue.
+
+    The catalogue is generated from the live Get Voice API, whose
+    descriptions state the gender outright. That is authoritative in a way
+    a display name is not -- "English_captivating_female" versus the real
+    "English_captivating_female1" is exactly the kind of thing a name
+    cannot be trusted to catch.
+    """
+    return MINIMAX_VOICE_GENDER.get(voice_id)
 
 
 def _piper_gender(voice_id: str) -> str | None:
@@ -47,19 +56,29 @@ class FakeTwin:
 
 class TestPresetVoiceIdsAreReal:
     def test_every_minimax_hint_exists_in_the_catalogue(self):
-        """Persona hints must be CURATED MiniMax voices.
+        """Persona hints must be real MiniMax voices.
 
-        The curated list is the subset with known-good quality AND gender
-        metadata. A hint outside it is a voice id that may not exist —
-        which is how "English_captivating_female" (the real id is
-        "English_captivating_female1") reached a persona preset.
+        The catalogue is generated from the live Get Voice API, so a hint
+        that is not in it is an id MiniMax will reject at synthesis time
+        -- which is how "English_captivating_female" (the real id is
+        "English_captivating_female1") reached a preset.
         """
         for slug, preset in PERSONA_PRESETS.items():
             hint = preset.get("voice_hint")
             if hint is None:
                 continue
             assert _minimax_gender(hint) is not None, (
-                f"{slug}: voice_hint {hint!r} is not a curated MiniMax voice"
+                f"{slug}: voice_hint {hint!r} is not a known MiniMax voice"
+            )
+
+    def test_every_minimax_hint_has_a_description(self):
+        """A voice the catalogue cannot describe cannot be vetted."""
+        for slug, preset in PERSONA_PRESETS.items():
+            hint = preset.get("voice_hint")
+            if hint is None:
+                continue
+            assert MINIMAX_VOICE_DESCRIPTIONS.get(hint), (
+                f"{slug}: voice_hint {hint!r} has no description in the catalogue"
             )
 
     def test_every_piper_hint_exists_in_the_catalogue(self):

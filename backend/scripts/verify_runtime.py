@@ -38,17 +38,18 @@ class _Twin:
     character; the fallback has to keep the same gender.
     """
 
-    minimax_voice_id = "English_Jovialman"
-    minimax_voice_name = "Jovial Man"
+    minimax_voice_id = "English_Comedian"
+    minimax_voice_name = "Comedian"
     piper_voice_id = "en_US-bryce-medium"
     piper_voice_name = "Bryce (US, male, young)"
-    current_voice_id = "English_Jovialman"
-    current_voice_name = "Jovial Man"
+    current_voice_id = "English_Comedian"
+    current_voice_name = "Comedian"
 
 
 def _gender_of(voice_id: str | None) -> str | None:
     """Gender for a voice id from either provider's catalogue."""
     from app.core.config import get_settings
+    from app.services.minimax_voice_catalogue import MINIMAX_VOICE_GENDER
     from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
 
     if not voice_id:
@@ -59,7 +60,7 @@ def _gender_of(voice_id: str | None) -> str | None:
     for v in PIPER_VOICES:
         if v["id"] == voice_id:
             return v.get("gender")
-    return None
+    return MINIMAX_VOICE_GENDER.get(voice_id)
 
 
 async def test_voice_resolution() -> None:

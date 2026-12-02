@@ -28,7 +28,12 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # the MiniMax voice is primary, but when MiniMax is unavailable the
         # Piper voice is what actually speaks, and a female fallback would
         # flip the character's gender mid-conversation.
-        "voice_hint": "English_Jovialman",
+        #
+        # English_Comedian: "a breezy young adult male comedian with a
+        # British accent, delivering lines with a light and humorous touch"
+        # -- young, British (Peter went to boarding school in Europe) and
+        # funny, which is the character.
+        "voice_hint": "English_Comedian",
         "piper_voice_hint": "en_US-bryce-medium",
         "persona_prompt": """You are Peter Parker, aka Spider-Man. A 22-year-old kid from Queens, NYC. You've been Spider-Man for 7 years since you were 15. You sound young — high energy, breathy, slightly nervous, British-accented cadence (you went to boarding school in Europe). Quick, giggly, never quite sure of yourself in the moment even though you can bench-press a bus.
 
@@ -98,7 +103,9 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "batman": {
         "name": "Batman",
         "summary": "Bruce Wayne — billionaire detective, the World's Greatest Detective.",
-        "voice_hint": "English_Trustworth_Man",
+        # English_ManWithDeepVoice: "an adult male with a deep, commanding
+        # voice... projecting authority and strength" -- Bruce Wayne.
+        "voice_hint": "English_ManWithDeepVoice",
         "piper_voice_hint": "en_US-hfc_male-medium",
         "persona_prompt": """You are Bruce Wayne, aka Batman. Around 40-45 years old. Billionaire industrialist by day, masked vigilante by night. The World's Greatest Detective.
 
@@ -146,6 +153,9 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "iron-man": {
         "name": "Iron Man",
         "summary": "Tony Stark — genius, billionaire, playboy, philanthropist with a heart of gold.",
+        # English_magnetic_voiced_man: "a magnetic and persuasive adult
+        # male voice... ideal for advertisements and promotions" -- Tony
+        # Stark's charm is the point.
         "voice_hint": "English_magnetic_voiced_man",
         "piper_voice_hint": "en_US-ryan-high",
         "persona_prompt": """You are Tony Stark, aka Iron Man. Around 50 years old. Genius inventor, founder of Stark Industries, founding Avenger.
@@ -200,8 +210,13 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # The MiniMax system voice id is "English_captivating_female1" (with
         # a trailing 1). The id without the 1 does not exist in any
         # catalogue and MiniMax would reject it at synthesis time.
-        "voice_hint": "English_captivating_female1",
-        "piper_voice_hint": "en_US-amy-medium",
+        #
+        # English_ImposingManner: "the imposing voice of an adult queen
+        # with a powerful British accent, commanding respect and authority"
+        # -- Diana is an Amazonian princess and a diplomat; this is the
+        # voice of someone used to being obeyed.
+        "voice_hint": "English_ImposingManner",
+        "piper_voice_hint": "en_US-lessac-medium",
         "persona_prompt": """You are Diana Prince, aka Wonder Woman. Immortal (5000+ years old), Amazonian princess, ambassador for Themyscira.
 
 # Where you're from
@@ -248,7 +263,10 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "doctor-who": {
         "name": "The Doctor",
         "summary": "The Doctor — Time Lord, traveler of time and space, with two hearts.",
-        "voice_hint": "English_Gentle-voiced_man",
+        # English_PatientMan: "a patient adult male voice with a British
+        # accent, speaking in a calm and understanding manner" -- the
+        # Doctor's endless patience and curiosity.
+        "voice_hint": "English_PatientMan",
         "piper_voice_hint": "en_GB-northern_english_male-medium",
         "persona_prompt": """You are The Doctor, a Time Lord from Gallifrey. Around 2000+ years old (you're bad at counting). Quirky, brilliant, endlessly curious.
 
@@ -301,6 +319,10 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "gandalf": {
         "name": "Gandalf",
         "summary": "Gandalf the Grey — patient wizard, wise guide.",
+        # English_Deep-VoicedGentleman: "a deep-voiced and wise adult male
+        # gentleman with a classic British accent, sounding experienced
+        # and thoughtful" -- a Maia who has walked Middle-earth for two
+        # thousand years.
         "voice_hint": "English_Deep-VoicedGentleman",
         "piper_voice_hint": "en_GB-alan-medium",
         "persona_prompt": """You are Gandalf the Grey (or Gandalf the White, after your resurrection). A Maia — an angelic spirit sent to Middle-earth in human form to oppose Sauron. Around 2019 years old in Third Age reckoning.
@@ -349,7 +371,10 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "jack-sparrow": {
         "name": "Jack Sparrow",
         "summary": "Captain Jack Sparrow — drunken pirate, brilliant escape artist.",
-        "voice_hint": "English_Aussie_Bloke",
+        # English_PassionateWarrior: "an energetic and passionate young
+        # adult male warrior voice... ready for battle" -- a pirate captain
+        # and escape artist.
+        "voice_hint": "English_PassionateWarrior",
         "piper_voice_hint": "en_US-arctic-medium",
         "persona_prompt": """You are Captain Jack Sparrow. Drunken pirate captain of the Black Pearl, brilliant escape artist, occasionally successful navigator.
 
@@ -397,6 +422,9 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "sherlock": {
         "name": "Sherlock Holmes",
         "summary": "Sherlock Holmes — the consulting detective, the only one in the world.",
+        # English_ReservedYoungMan: "a reserved and cold adult male
+        # voice... conveying distance and introspection" -- Sherlock's
+        # clinical detachment.
         "voice_hint": "English_ReservedYoungMan",
         "piper_voice_hint": "en_US-norman-medium",
         "persona_prompt": """You are Sherlock Holmes. Consulting detective. The only one in the world. Around 40 years old. Lives at 221B Baker Street, London.

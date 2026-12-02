@@ -93,7 +93,22 @@ class Settings(BaseSettings):
     minimax_api_key: str = ""  # Bearer token
     minimax_group_id: str = ""  # Project Group ID
     minimax_t2a_url: str = "https://api.minimax.io/v1/t2a_v2"  # Use api.minimaxi.chat for mainland China
-    minimax_tts_model: str = "speech-2.6-turbo"  # Good balance of quality and latency
+    minimax_tts_model: str = "speech-2.8-turbo"  # current turbo tier
+    # The "hd" tier is described by MiniMax as "ultra-realistic quality
+    # featuring sound tags". Slower and dearer than turbo, so turbo stays
+    # the default; set this in .env to switch.
+    minimax_tts_model_hd: str = "speech-2.8-hd"
+    # "quality" runs a hybrid LLM + rule-based normalizer and noticeably
+    # improves how numbers and abbreviations are read. Non-streaming
+    # requests on speech-2.6/2.8 honour it; older models fall back to
+    # "basic" without an error.
+    minimax_text_normalization_mode: str = "quality"
+    # How long to stop calling MiniMax after the account reports it cannot
+    # pay (error 1008/2053/2057/2067). While the breaker is open the bot
+    # goes straight to the local Piper voice instead of firing doomed
+    # requests on every message. It re-probes automatically afterwards, so
+    # topping up the account needs no config change.
+    minimax_balance_cooldown_seconds: int = 300
     minimax_tts_default_voice: str = "English_Upbeat_Woman"
     minimax_f0_target_hz_male: float = 130.0
     minimax_f0_target_hz_female: float = 200.0

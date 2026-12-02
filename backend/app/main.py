@@ -81,6 +81,17 @@ async def lifespan(app: FastAPI):
     if not await app.state.search.health_check():
         logger.warning("searxng_health_check_failed")
 
+    # Refresh the MiniMax voice catalogue from the live Get Voice API.
+    # That endpoint is not billed, so it works even when the account has no
+    # credit -- and it keeps the voice list from going stale.
+    try:
+        from app.services.voice_out import refresh_voice_catalogue
+
+        count = await refresh_voice_catalogue()
+        logger.info("minimax_voice_catalogue_ready", count=count)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("minimax_voice_catalogue_refresh_error", error=str(e))
+
     # Initialize twin service (depends on all the above)
     from app.services.twin import TwinService
     from app.services.look import LookService
@@ -241,10 +252,19 @@ def create_app() -> FastAPI:
         search_ok = await request.app.state.search.health_check()
         image_gen_ok = bool(request.app.state.image_gen.api_key)
         image_understand_ok = bool(request.app.state.image_understand.api_key)
+        tts = request.app.state.tts
+        # Report the MiniMax credit state explicitly. "tts: ok" while the
+        # cloud provider is silently unusable is exactly the kind of
+        # misleading green light this endpoint should not give.
+        minimax_state = tts.minimax_state if hasattr(tts, "minimax_state") else "unknown"
+        tts_detail = f"ok (provider={tts.provider}, minimax={minimax_state})"
+        if minimax_state != "ok":
+            tts_detail = f"degraded (provider={tts.provider}, minimax={minimax_state})"
         return {
             "ollama": "ok" if llm_ok else "degraded",
             "searxng": "ok" if search_ok else "degraded",
-            "tts": f"ok (provider={request.app.state.tts.provider})",
+            "tts": tts_detail,
+            "minimax_tts": minimax_state,
             "image_generation": "ok" if image_gen_ok else "degraded (no API key)",
             "image_understanding": "ok" if image_understand_ok else "degraded (no API key)",
             "whisper": "ok (lazy-loaded on first request)",

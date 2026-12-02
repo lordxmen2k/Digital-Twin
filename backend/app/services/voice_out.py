@@ -29,6 +29,11 @@ import httpx
 import structlog
 
 from app.core.config import get_settings
+from app.services.minimax_voice_catalogue import (
+    MINIMAX_SYSTEM_VOICES,
+    MINIMAX_VOICE_DESCRIPTIONS,
+    MINIMAX_VOICE_GENDER,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -36,6 +41,81 @@ logger = structlog.get_logger(__name__)
 # MiniMax T2A v2 endpoint (overseas/global)
 # For Mainland China use https://api.minimaxi.chat/v1/t2a_v2
 MINIMAX_T2A_URL = "https://api.minimax.io/v1/t2a_v2"
+
+# Get Voice endpoint. Returns every system voice with its id, name AND a
+# natural-language description. It does NOT consume credit, so it works
+# even on an account with no balance -- which makes it the only MiniMax
+# call that stays useful while the account is out of credit.
+MINIMAX_GET_VOICE_URL = "https://api.minimax.io/v1/get_voice"
+
+# Live catalogue, refreshed from the API at startup. The bundled
+# module is the fallback when the API is unreachable.
+_live_catalogue: dict[str, dict[str, str]] = {}
+
+
+async def refresh_voice_catalogue() -> int:
+    """Refresh the live voice catalogue from MiniMax. Returns the count.
+
+    Safe to call on an account with no balance: the Get Voice endpoint is
+    not billed. A failure is not fatal -- the bundled catalogue is used
+    instead, so this can never leave the app without a voice list.
+    """
+    global _live_catalogue
+
+    settings = get_settings()
+    if not settings.minimax_api_key:
+        return 0
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            r = await client.post(
+                MINIMAX_GET_VOICE_URL,
+                headers={
+                    "Authorization": f"Bearer {settings.minimax_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={"voice_type": "all"},
+            )
+        payload = r.json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("minimax_voice_catalogue_refresh_failed", error=str(exc))
+        return 0
+
+    base = payload.get("base_resp") or {}
+    if base.get("status_code") != 0:
+        logger.warning(
+            "minimax_voice_catalogue_refresh_failed",
+            status_code=base.get("status_code"),
+            status_msg=base.get("status_msg"),
+        )
+        return 0
+
+    voices = payload.get("system_voice") or []
+    if not voices:
+        return 0
+
+    catalogue: dict[str, dict[str, str]] = {}
+    for v in voices:
+        vid = v.get("voice_id")
+        if not vid:
+            continue
+        catalogue[vid] = {
+            "name": v.get("voice_name") or vid,
+            "description": " ".join(v.get("description") or []).strip(),
+        }
+    _live_catalogue = catalogue
+    logger.info("minimax_voice_catalogue_refreshed", count=len(catalogue))
+    return len(catalogue)
+
+
+def _catalogue() -> dict[str, dict[str, str]]:
+    """The live catalogue if we have one, else the bundled snapshot."""
+    if _live_catalogue:
+        return _live_catalogue
+    return {
+        vid: {"name": name, "description": MINIMAX_VOICE_DESCRIPTIONS.get(vid, "")}
+        for vid, name in MINIMAX_SYSTEM_VOICES.items()
+    }
 
 
 @dataclass
@@ -48,6 +128,34 @@ class VoiceMetadata:
     target_f0_hz: float
     measured_f0_hz: float | None = None
     stability_score: float | None = None  # 0-1, how consistent renders are
+
+
+# MiniMax error codes that mean "this account/key cannot pay for API calls
+# right now", as opposed to a transient failure or a malformed request.
+#
+#   1008 insufficient balance    -> the account has no API credit
+#   2053 insufficient credit     -> credit exhausted
+#   2067 usage limit reached and credit auto consumption is off
+#   2057 not token plan token    -> this endpoint needs an M Plan key
+#
+# All of them are resolved by the operator adding credit (or using the
+# right key type), and none of them get better by being retried on every
+# single message -- so the app trips a circuit breaker instead.
+BALANCE_ERROR_CODES = frozenset({1008, 2053, 2057, 2067})
+
+
+class MiniMaxAccountError(RuntimeError):
+    """The MiniMax account/key cannot pay for API calls right now.
+
+    Distinct from a generic API failure so callers can tell "the account is
+    out of credit" (do not retry, tell the operator) apart from "the request
+    failed" (retry is reasonable).
+    """
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(f"MiniMax account error {status_code}: {message}")
+        self.status_code = status_code
+        self.message = message
 
 
 class TTSService:
@@ -67,6 +175,7 @@ class TTSService:
         self.f0_target_male = s.minimax_f0_target_hz_male
         self.f0_target_female = s.minimax_f0_target_hz_female
         self.f0_tolerance = s.minimax_f0_tolerance_hz
+        self.text_normalization_mode = s.minimax_text_normalization_mode
         self.api_key = s.minimax_api_key
         self.group_id = s.minimax_group_id
         self.t2a_url = s.minimax_t2a_url or MINIMAX_T2A_URL
@@ -99,13 +208,59 @@ class TTSService:
         # group_id is optional for the T2A API; only needed for some other endpoints
 
     def list_voices(self) -> list[dict]:
-        """Return the curated MiniMax voice catalog.
+        """Return the available MiniMax voices.
 
-        Mirrors PiperTTS.list_voices() so UnifiedTTS.list_voices() can
-        delegate correctly. The catalog comes from settings.curated_voices
-        (a static list of well-tested MiniMax voice IDs with f0 metadata).
+        Two sources are merged:
+
+        1. settings.curated_voices -- a small, audited set that carries
+           measured F0 targets. F0 drives which of several generated takes
+           gets picked, so the measured values matter.
+        2. The full system catalogue (live when reachable, bundled
+           otherwise). These carry no measured F0, so the take selection
+           infers the target from the voice's own first take.
+
+        Every entry has id/name/gender/f0 because the UI's voice picker
+        requires all four. For catalogue-only voices the F0 is the gender
+        default, used for display and take selection.
         """
-        return list(self.curated_voices.values())
+        settings = get_settings()
+        male_f0 = settings.minimax_f0_target_hz_male
+        female_f0 = settings.minimax_f0_target_hz_female
+
+        voices: dict[str, dict] = {}
+
+        # Catalogue first, so the audited entries below can override them.
+        # English only: every persona and every prompt in this app is
+        # English, and the full multilingual catalogue is still available
+        # through fetch_full_voice_list() (the /voices command).
+        for vid, meta in _catalogue().items():
+            if not vid.startswith("English_"):
+                continue
+            gender = MINIMAX_VOICE_GENDER.get(vid)
+            if gender is None:
+                continue
+            voices[vid] = {
+                "id": vid,
+                "name": meta["name"],
+                "gender": gender,
+                "f0": male_f0 if gender == "male" else female_f0,
+                "description": meta.get("description", ""),
+            }
+
+        # Audited entries win: their F0 is measured, not a default.
+        for vid, meta in self.curated_voices.items():
+            gender = meta.get("gender") or MINIMAX_VOICE_GENDER.get(vid)
+            if gender is None:
+                continue
+            voices[vid] = {
+                "id": vid,
+                "name": meta.get("name") or vid,
+                "gender": gender,
+                "f0": meta.get("f0") or (male_f0 if gender == "male" else female_f0),
+                "description": MINIMAX_VOICE_DESCRIPTIONS.get(vid, ""),
+            }
+
+        return sorted(voices.values(), key=lambda v: (v["gender"], v["name"]))
 
     # ------------------------------------------------------------------
     # Direct API call
@@ -130,6 +285,11 @@ class TTSService:
                 "format": "mp3",
                 "channel": 1,
             },
+            # "quality" runs a hybrid LLM + rule-based normalizer, which
+            # noticeably improves how numbers and abbreviations are read.
+            # Non-streaming requests on speech-2.6/2.8 honour it; older
+            # models silently fall back to "basic".
+            "text_normalization_mode": self.text_normalization_mode,
             "stream": False,
         }
         # Optional: emotion
@@ -158,6 +318,8 @@ class TTSService:
         base_status = data.get("base_resp", {}).get("status_code", 0)
         if base_status != 0:
             msg = data.get("base_resp", {}).get("status_msg", "unknown error")
+            if base_status in BALANCE_ERROR_CODES:
+                raise MiniMaxAccountError(base_status, msg)
             raise RuntimeError(f"MiniMax T2A API error: {base_status} {msg}")
 
         audio_hex = data.get("data", {}).get("audio", "")
@@ -231,8 +393,10 @@ class TTSService:
         # Determine target F0 from curated voices, else use gender from F0
         if voice_id in self.curated_voices:
             v = self.curated_voices[voice_id]
-            target = v["f0"]
+            target = v.get("f0")
         else:
+            target = None
+        if target is None:
             gender = self.infer_gender_from_f0(f0_actual)
             target = self.f0_target_female if gender == "female" else self.f0_target_male
         diff = abs(f0_actual - target)
@@ -248,61 +412,21 @@ class TTSService:
     async def fetch_full_voice_list(self) -> list[dict]:
         """Fetch all available MiniMax system voices. Used by /voices command.
 
-        Note: MiniMax doesn't expose a public "list voices" endpoint via the
-        T2A API, so we use a hardcoded list of the 300+ system voice IDs.
-        The curated list is the recommended subset.
+        MiniMax DOES expose the list -- POST /v1/get_voice -- and the app
+        refreshes it at startup. That endpoint is not billed, so it works
+        even on an account with no balance. The bundled catalogue is the
+        fallback when the API cannot be reached.
         """
-        # Hardcoded list of the English voices from the mcode-tools output
-        # (captured 2026-09-04). For full multilingual list, the user can
-        # call this method and we'll extend it.
+        catalogue = _catalogue()
         return [
-            {"voice_id": "English_expressive_narrator", "voice_name": "Expressive Narrator"},
-            {"voice_id": "English_radiant_girl", "voice_name": "Radiant Girl"},
-            {"voice_id": "English_magnetic_voiced_man", "voice_name": "Magnetic-voiced Male"},
-            {"voice_id": "English_compelling_lady1", "voice_name": "Compelling Lady"},
-            {"voice_id": "English_Aussie_Bloke", "voice_name": "Aussie Bloke"},
-            {"voice_id": "English_captivating_female1", "voice_name": "Captivating Female"},
-            {"voice_id": "English_Upbeat_Woman", "voice_name": "Upbeat Woman"},
-            {"voice_id": "English_Trustworth_Man", "voice_name": "Trustworthy Man"},
-            {"voice_id": "English_CalmWoman", "voice_name": "Calm Woman"},
-            {"voice_id": "English_UpsetGirl", "voice_name": "Upset Girl"},
-            {"voice_id": "English_Gentle-voiced_man", "voice_name": "Gentle-voiced Man"},
-            {"voice_id": "English_Whispering_girl", "voice_name": "Whispering girl"},
-            {"voice_id": "English_Diligent_Man", "voice_name": "Diligent Man"},
-            {"voice_id": "English_Graceful_Lady", "voice_name": "Graceful Lady"},
-            {"voice_id": "English_ReservedYoungMan", "voice_name": "Reserved Young Man"},
-            {"voice_id": "English_PlayfulGirl", "voice_name": "Playful Girl"},
-            {"voice_id": "English_ManWithDeepVoice", "voice_name": "Man With Deep Voice"},
-            {"voice_id": "English_MaturePartner", "voice_name": "Mature Partner"},
-            {"voice_id": "English_FriendlyPerson", "voice_name": "Friendly Guy"},
-            {"voice_id": "English_MatureBoss", "voice_name": "Bossy Lady"},
-            {"voice_id": "English_Debator", "voice_name": "Male Debater"},
-            {"voice_id": "English_LovelyGirl", "voice_name": "Lovely Girl"},
-            {"voice_id": "English_Steadymentor", "voice_name": "Reliable Man"},
-            {"voice_id": "English_Deep-VoicedGentleman", "voice_name": "Deep-voiced Gentleman"},
-            {"voice_id": "English_Wiselady", "voice_name": "Wise Lady"},
-            {"voice_id": "English_CaptivatingStoryteller", "voice_name": "Captivating Storyteller"},
-            {"voice_id": "English_DecentYoungMan", "voice_name": "Decent Young Man"},
-            {"voice_id": "English_SentimentalLady", "voice_name": "Sentimental Lady"},
-            {"voice_id": "English_ImposingManner", "voice_name": "Imposing Queen"},
-            {"voice_id": "English_SadTeen", "voice_name": "Teen Boy"},
-            {"voice_id": "English_PassionateWarrior", "voice_name": "Passionate Warrior"},
-            {"voice_id": "English_WiseScholar", "voice_name": "Wise Scholar"},
-            {"voice_id": "English_Soft-spokenGirl", "voice_name": "Soft-Spoken Girl"},
-            {"voice_id": "English_SereneWoman", "voice_name": "Serene Woman"},
-            {"voice_id": "English_ConfidentWoman", "voice_name": "Confident Woman"},
-            {"voice_id": "English_PatientMan", "voice_name": "Patient Man"},
-            {"voice_id": "English_Comedian", "voice_name": "Comedian"},
-            {"voice_id": "English_BossyLeader", "voice_name": "Bossy Leader"},
-            {"voice_id": "English_Strong-WilledBoy", "voice_name": "Strong-Willed Boy"},
-            {"voice_id": "English_StressedLady", "voice_name": "Stressed Lady"},
-            {"voice_id": "English_AssertiveQueen", "voice_name": "Assertive Queen"},
-            {"voice_id": "English_AnimeCharacter", "voice_name": "Female Narrator"},
-            {"voice_id": "English_Jovialman", "voice_name": "Jovial Man"},
-            {"voice_id": "English_WhimsicalGirl", "voice_name": "Whimsical Girl"},
-            {"voice_id": "English_Kind-heartedGirl", "voice_name": "Kind-Hearted Girl"},
+            {
+                "voice_id": vid,
+                "voice_name": meta["name"],
+                "description": meta.get("description", ""),
+                "gender": MINIMAX_VOICE_GENDER.get(vid),
+            }
+            for vid, meta in sorted(catalogue.items())
         ]
-
     # ------------------------------------------------------------------
     # Synthesis with F0 brute-force matching (the WSD pipeline pattern)
     # ------------------------------------------------------------------
@@ -338,8 +462,11 @@ class TTSService:
 
         # Filter successful takes
         candidates: list[tuple[float, bytes]] = []  # (f0, audio_bytes)
+        account_errors: list[MiniMaxAccountError] = []
         for i, result in enumerate(results):
             if isinstance(result, Exception):
+                if isinstance(result, MiniMaxAccountError):
+                    account_errors.append(result)
                 logger.warning("tts_take_failed", take=i, error=str(result))
                 continue
             audio = result
@@ -349,6 +476,11 @@ class TTSService:
             candidates.append((f0, audio))
 
         if not candidates:
+            # If every take failed because the account cannot pay, raise THAT
+            # -- it is not a generic failure and the caller needs to know it
+            # is an account problem, not a flaky request.
+            if account_errors:
+                raise account_errors[0]
             raise RuntimeError("All TTS takes failed")
 
         # Pick the take with F0 closest to the target

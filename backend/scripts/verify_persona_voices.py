@@ -32,13 +32,16 @@ def check(name: str, ok: bool, detail: str = "") -> bool:
 
 
 def _gender(voice_id: str, curated: list[dict], piper: list[dict]) -> str | None:
+    """Gender for a voice id, from whichever catalogue owns it."""
+    from app.services.minimax_voice_catalogue import MINIMAX_VOICE_GENDER
+
     for v in curated:
         if v["id"] == voice_id:
             return v.get("gender")
     for v in piper:
         if v["id"] == voice_id:
             return v.get("gender")
-    return None
+    return MINIMAX_VOICE_GENDER.get(voice_id)
 
 
 async def main() -> int:

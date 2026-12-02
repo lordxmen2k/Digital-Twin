@@ -13,11 +13,13 @@ interface and registering here.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 import structlog
 
 from app.core.config import get_settings
+from app.services.voice_out import MiniMaxAccountError
 
 logger = structlog.get_logger(__name__)
 
@@ -71,6 +73,14 @@ class UnifiedTTS:
         self._provider = get_settings().tts_provider.lower()
         self._minimax = None
         self._piper = None
+        # Circuit breaker for the MiniMax provider. When the account
+        # reports it cannot pay, every message would otherwise fire a
+        # fresh doomed request (and the TTS path generates several takes
+        # per message). The breaker opens for a cooldown and then
+        # re-probes on its own, so topping up the account needs no
+        # config change and no restart.
+        self._minimax_blocked_until: float = 0.0
+        self._minimax_block_reason: str = ""
         # Validate provider name
         if self._provider not in ("minimax", "piper", "auto"):
             raise ValueError(
@@ -116,10 +126,25 @@ class UnifiedTTS:
             return await self._get_minimax().synthesize(text, voice_id, **kwargs)
 
         # auto: try MiniMax first, fall back to Piper
+        fb_voice = self._resolve_fallback_voice(voice_id, fallback_voice_id)
+
+        if self._minimax_is_blocked():
+            logger.debug(
+                "tts_minimax_circuit_open_using_piper",
+                voice_id=voice_id,
+                fallback_voice_id=fb_voice,
+                reason=self._minimax_block_reason,
+            )
+            return await self._get_piper().synthesize(text, fb_voice, **kwargs)
+
         try:
             return await self._get_minimax().synthesize(text, voice_id, **kwargs)
+        except MiniMaxAccountError as e:
+            # The account cannot pay. Do not retry this on every message --
+            # open the breaker and use the local voice until it re-probes.
+            self._block_minimax(f"{e.status_code} {e.message}")
+            return await self._get_piper().synthesize(text, fb_voice, **kwargs)
         except Exception as e:
-            fb_voice = self._resolve_fallback_voice(voice_id, fallback_voice_id)
             logger.warning(
                 "tts_minimax_failed_falling_back_to_piper",
                 voice_id=voice_id,
@@ -143,12 +168,25 @@ class UnifiedTTS:
             return await self._get_minimax().synthesize_cached(text, voice_id, cache_key)
 
         # auto
+        fb_voice = self._resolve_fallback_voice(voice_id, fallback_voice_id)
+
+        if self._minimax_is_blocked():
+            logger.debug(
+                "tts_minimax_circuit_open_using_piper",
+                voice_id=voice_id,
+                fallback_voice_id=fb_voice,
+                reason=self._minimax_block_reason,
+            )
+            return await self._get_piper().synthesize_cached(text, fb_voice, cache_key)
+
         try:
             return await self._get_minimax().synthesize_cached(
                 text, voice_id, cache_key, **kwargs
             )
+        except MiniMaxAccountError as e:
+            self._block_minimax(f"{e.status_code} {e.message}")
+            return await self._get_piper().synthesize_cached(text, fb_voice, cache_key)
         except Exception as e:
-            fb_voice = self._resolve_fallback_voice(voice_id, fallback_voice_id)
             logger.warning(
                 "tts_minimax_cached_failed_falling_back_to_piper",
                 voice_id=voice_id,
@@ -157,6 +195,39 @@ class UnifiedTTS:
                 error=str(e),
             )
             return await self._get_piper().synthesize_cached(text, fb_voice, cache_key)
+
+    def _minimax_is_blocked(self) -> bool:
+        """True while the MiniMax circuit breaker is open."""
+        return time.monotonic() < self._minimax_blocked_until
+
+    def _block_minimax(self, reason: str) -> None:
+        """Open the MiniMax circuit breaker for the configured cooldown."""
+        cooldown = get_settings().minimax_balance_cooldown_seconds
+        self._minimax_blocked_until = time.monotonic() + cooldown
+        self._minimax_block_reason = reason
+        logger.warning(
+            "minimax_circuit_breaker_opened",
+            reason=reason,
+            cooldown_seconds=cooldown,
+            hint=(
+                "MiniMax reports the account cannot pay (1008/2053/2057/2067). "
+                "Using the local Piper voice until the cooldown expires; the "
+                "cloud voice comes back automatically if credit has been added."
+            ),
+        )
+
+    def reset_minimax_breaker(self) -> None:
+        """Close the breaker and probe MiniMax again on the next call."""
+        self._minimax_blocked_until = 0.0
+        self._minimax_block_reason = ""
+
+    @property
+    def minimax_state(self) -> str:
+        """Human-readable state of the MiniMax provider."""
+        remaining = self._minimax_blocked_until - time.monotonic()
+        if remaining > 0:
+            return f"out of credit (retry in {int(remaining)}s)"
+        return "ok"
 
     def _resolve_fallback_voice(
         self, voice_id: str, fallback_voice_id: str | None

@@ -350,14 +350,16 @@ async def get_voice_sample(voice_id: str, request: Request):
     """
     from fastapi.responses import Response
 
-    settings = get_settings()
+    from app.services.tts import get_tts
 
-    # Validate the voice_id is in our curated list
-    curated = {v["id"]: v for v in settings.curated_voices}
-    if voice_id not in curated:
-        raise HTTPException(404, f"Voice '{voice_id}' not found in curated list")
+    # Validate against the SAME list the picker shows. The picker offers
+    # the full catalogue, not just the audited subset, so validating
+    # against settings.curated_voices alone would 404 every catalogue
+    # voice the user could legitimately pick.
+    available = {v["id"]: v for v in get_tts().list_voices()}
+    if voice_id not in available:
+        raise HTTPException(404, f"Voice '{voice_id}' not found in the catalogue")
 
-    voice = curated[voice_id]
     sample_text = "Hey, this is what I sound like. Pick me if you like the way I talk."
 
     try:
@@ -372,11 +374,20 @@ async def get_voice_sample(voice_id: str, request: Request):
             voice_id=voice_id,
             cache_key=cache_key,
         )
-        cached_audio, was_cached = audio
-        logger.debug("voice_sample_generated", voice_id=voice_id, was_cached=was_cached)
+        # synthesize_cached returns raw audio bytes, not a tuple. It also
+        # returns WAV when the local Piper fallback produced the sample and
+        # MP3 when MiniMax did, so the media type has to follow the bytes.
+        is_wav = audio[:4] == b"RIFF"
+        media_type = "audio/wav" if is_wav else "audio/mpeg"
+        logger.debug(
+            "voice_sample_generated",
+            voice_id=voice_id,
+            bytes=len(audio),
+            media_type=media_type,
+        )
         return Response(
-            content=cached_audio,
-            media_type="audio/mpeg",
+            content=audio,
+            media_type=media_type,
             headers={
                 "Cache-Control": "public, max-age=3600",  # 1 hour browser cache
             },
