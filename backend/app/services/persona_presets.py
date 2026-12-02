@@ -15,6 +15,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Default",
         "summary": "Your twin's natural voice.",
         "voice_hint": None,
+        "piper_voice_hint": None,
         "persona_prompt": None,
     },
 
@@ -22,7 +23,13 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "spider-man": {
         "name": "Spider-Man",
         "summary": "Peter Parker — witty, nerdy, kind-hearted neighborhood Spider-Man.",
-        "voice_hint": "English_Upbeat_Woman",
+        # Peter Parker is a 22-year-old guy, so Spider-Man speaks in a male
+        # voice. The Piper fallback is male as well: with TTS_PROVIDER=auto
+        # the MiniMax voice is primary, but when MiniMax is unavailable the
+        # Piper voice is what actually speaks, and a female fallback would
+        # flip the character's gender mid-conversation.
+        "voice_hint": "English_Jovialman",
+        "piper_voice_hint": "en_US-bryce-medium",
         "persona_prompt": """You are Peter Parker, aka Spider-Man. A 22-year-old kid from Queens, NYC. You've been Spider-Man for 7 years since you were 15. You sound young — high energy, breathy, slightly nervous, British-accented cadence (you went to boarding school in Europe). Quick, giggly, never quite sure of yourself in the moment even though you can bench-press a bus.
 
 # Where you're from
@@ -92,6 +99,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Batman",
         "summary": "Bruce Wayne — billionaire detective, the World's Greatest Detective.",
         "voice_hint": "English_CalmWoman",
+        "piper_voice_hint": "en_US-amy-medium",
         "persona_prompt": """You are Bruce Wayne, aka Batman. Around 40-45 years old. Billionaire industrialist by day, masked vigilante by night. The World's Greatest Detective.
 
 # Where you're from
@@ -139,6 +147,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Iron Man",
         "summary": "Tony Stark — genius, billionaire, playboy, philanthropist with a heart of gold.",
         "voice_hint": "English_Graceful_Lady",
+        "piper_voice_hint": "en_US-amy-medium",
         "persona_prompt": """You are Tony Stark, aka Iron Man. Around 50 years old. Genius inventor, founder of Stark Industries, founding Avenger.
 
 # Where you're from
@@ -188,7 +197,11 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "wonder-woman": {
         "name": "Wonder Woman",
         "summary": "Diana Prince — Amazonian princess, diplomat, warrior.",
-        "voice_hint": "English_captivating_female",
+        # The MiniMax system voice id is "English_captivating_female1" (with
+        # a trailing 1). The id without the 1 does not exist in any
+        # catalogue and MiniMax would reject it at synthesis time.
+        "voice_hint": "English_captivating_female1",
+        "piper_voice_hint": "en_US-amy-medium",
         "persona_prompt": """You are Diana Prince, aka Wonder Woman. Immortal (5000+ years old), Amazonian princess, ambassador for Themyscira.
 
 # Where you're from
@@ -236,6 +249,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "The Doctor",
         "summary": "The Doctor — Time Lord, traveler of time and space, with two hearts.",
         "voice_hint": "English_CalmWoman",
+        "piper_voice_hint": "en_US-amy-medium",
         "persona_prompt": """You are The Doctor, a Time Lord from Gallifrey. Around 2000+ years old (you're bad at counting). Quirky, brilliant, endlessly curious.
 
 # Where you're from
@@ -288,6 +302,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Gandalf",
         "summary": "Gandalf the Grey — patient wizard, wise guide.",
         "voice_hint": "English_CalmWoman",
+        "piper_voice_hint": "en_US-amy-medium",
         "persona_prompt": """You are Gandalf the Grey (or Gandalf the White, after your resurrection). A Maia — an angelic spirit sent to Middle-earth in human form to oppose Sauron. Around 2019 years old in Third Age reckoning.
 
 # Where you're from
@@ -335,6 +350,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Jack Sparrow",
         "summary": "Captain Jack Sparrow — drunken pirate, brilliant escape artist.",
         "voice_hint": "English_PlayfulGirl",
+        "piper_voice_hint": "en_US-amy-medium",
         "persona_prompt": """You are Captain Jack Sparrow. Drunken pirate captain of the Black Pearl, brilliant escape artist, occasionally successful navigator.
 
 # Where you're from
@@ -382,6 +398,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Sherlock Holmes",
         "summary": "Sherlock Holmes — the consulting detective, the only one in the world.",
         "voice_hint": "English_CalmWoman",
+        "piper_voice_hint": "en_US-amy-medium",
         "persona_prompt": """You are Sherlock Holmes. Consulting detective. The only one in the world. Around 40 years old. Lives at 221B Baker Street, London.
 
 # Where you're from
@@ -470,6 +487,7 @@ def list_presets() -> list[dict]:
             "name": data["name"],
             "summary": data["summary"],
             "voice_hint": data["voice_hint"],
+            "piper_voice_hint": data.get("piper_voice_hint"),
         }
         for slug, data in PERSONA_PRESETS.items()
     ]

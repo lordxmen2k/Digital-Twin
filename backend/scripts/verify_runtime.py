@@ -31,14 +31,35 @@ def check(name: str, ok: bool, detail: str = "") -> bool:
 
 
 class _Twin:
-    """Stand-in for the ORM Twin row (the resolver only reads attributes)."""
+    """Stand-in for the ORM Twin row (the resolver only reads attributes).
 
-    minimax_voice_id = "English_Upbeat_Woman"
-    minimax_voice_name = "Upbeat Woman"
-    piper_voice_id = "en_US-amy-medium"
-    piper_voice_name = "Amy (US, female, friendly)"
-    current_voice_id = "English_Upbeat_Woman"
-    current_voice_name = "Upbeat Woman"
+    Mirrors a twin with the Spider-Man persona applied: a male MiniMax
+    voice with a matching male Piper fallback. The persona decides the
+    character; the fallback has to keep the same gender.
+    """
+
+    minimax_voice_id = "English_Jovialman"
+    minimax_voice_name = "Jovial Man"
+    piper_voice_id = "en_US-bryce-medium"
+    piper_voice_name = "Bryce (US, male, young)"
+    current_voice_id = "English_Jovialman"
+    current_voice_name = "Jovial Man"
+
+
+def _gender_of(voice_id: str | None) -> str | None:
+    """Gender for a voice id from either provider's catalogue."""
+    from app.core.config import get_settings
+    from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
+
+    if not voice_id:
+        return None
+    for v in get_settings().curated_voices:
+        if v["id"] == voice_id:
+            return v.get("gender")
+    for v in PIPER_VOICES:
+        if v["id"] == voice_id:
+            return v.get("gender")
+    return None
 
 
 async def test_voice_resolution() -> None:
@@ -55,9 +76,8 @@ async def test_voice_resolution() -> None:
 
     twin = _Twin()
     voice_id, voice_name = resolve_voice_for_provider(twin, tts.provider)
-    check("active voice resolves to a FEMALE voice", "female" not in voice_id.lower()
-          and voice_id not in ("English_Trustworth_Man", "English_Jovialman",
-                               "English_magnetic_voiced_man", "English_Deep-VoicedGentleman"),
+    check("active voice resolves to the persona's voice",
+          voice_id == twin.minimax_voice_id,
           f"voice_id={voice_id} name={voice_name}")
 
     fallback = resolve_fallback_voice_for_provider(twin, tts.provider)
@@ -65,6 +85,10 @@ async def test_voice_resolution() -> None:
         check("fallback voice is a valid Piper voice",
               fallback is not None and fallback.startswith("en_US"),
               f"fallback={fallback}")
+        check("fallback voice has the same gender as the active voice",
+              _gender_of(fallback) == _gender_of(voice_id),
+              f"active={voice_id} ({_gender_of(voice_id)}) "
+              f"fallback={fallback} ({_gender_of(fallback)})")
     else:
         check("no fallback voice needed for provider", fallback is None, f"fallback={fallback}")
 

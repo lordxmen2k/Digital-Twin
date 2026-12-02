@@ -300,3 +300,36 @@ def apply_voice_to_twin(twin, voice_id: str, voice_name: str) -> None:
     # Legacy column — kept in sync for anything still reading it.
     twin.current_voice_id = voice_id
     twin.current_voice_name = voice_name
+
+
+def apply_persona_voices(
+    twin,
+    minimax_voice_id: str | None = None,
+    piper_voice_id: str | None = None,
+) -> None:
+    """Apply a persona's voice to BOTH provider columns.
+
+    A persona's gender has to survive a provider fallback. With
+    TTS_PROVIDER=auto the MiniMax voice is primary, but when MiniMax is
+    unavailable the Piper voice is what actually speaks — so a persona that
+    only sets the MiniMax column would quietly change gender the moment
+    the cloud provider fails.
+
+    Each id is filed under the provider that owns it, so a MiniMax id never
+    lands in the Piper column (Piper would raise "Unknown Piper voice").
+
+    The legacy current_voice_id is set to the MiniMax voice, which is the
+    primary provider in auto mode.
+    """
+    if minimax_voice_id and not is_piper_voice(minimax_voice_id):
+        twin.minimax_voice_id = minimax_voice_id
+        twin.minimax_voice_name = minimax_voice_id
+        twin.current_voice_id = minimax_voice_id
+        twin.current_voice_name = minimax_voice_id
+
+    if piper_voice_id and is_piper_voice(piper_voice_id):
+        twin.piper_voice_id = piper_voice_id
+        twin.piper_voice_name = piper_voice_id
+        if not minimax_voice_id:
+            twin.current_voice_id = piper_voice_id
+            twin.current_voice_name = piper_voice_id

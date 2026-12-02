@@ -31,7 +31,17 @@ ollama==0.4.4
 # Local ASR
 # NOTE: faster-whisper 1.2.1+ has av>=13.1.0 support, which has Windows wheels for Python 3.13
 # av is pulled in as a faster-whisper dep; pin it explicitly so pip doesn't grab an old version
-av>=13.1.0
+#
+# UPPER BOUND IS LOAD-BEARING: faster-whisper 1.2.1 (the latest release) calls
+#     av.open(input_file, mode="r", metadata_errors="ignore")
+# and PyAV 19.0.0 REMOVED the `metadata_errors` keyword from av.open(). With av>=19
+# every single transcription dies with
+#     TypeError: open() got an unexpected keyword argument 'metadata_errors'
+# before a sample is even decoded, which the Telegram bot surfaces as
+# "Sorry, I couldn't understand the audio". faster-whisper has no newer release
+# that works with PyAV 19, so the cap has to stay on PyAV until one appears.
+# Verified: av 16.1.0 / 17.1.0 / 18.1.1 all accept the kwarg; 19.0.2 does not.
+av>=13.1.0,<19
 faster-whisper==1.2.1
 
 # MiniMax TTS (direct HTTP API — see app/services/voice_out.py)

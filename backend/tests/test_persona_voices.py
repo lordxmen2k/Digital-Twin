@@ -1,0 +1,151 @@
+"""Persona voice regression tests.
+
+Two things must hold for every persona preset:
+
+1. The voice ids are REAL ids from the provider catalogue that will use
+   them. A MiniMax id in the Piper column makes Piper raise
+   "Unknown Piper voice"; an id that no longer exists fails at synthesis
+   time.
+2. The MiniMax voice and the Piper fallback have the SAME gender. In
+   auto mode the MiniMax voice is primary, but when MiniMax is
+   unavailable the Piper voice is what actually speaks — so a mismatch
+   would flip the character's gender mid-conversation.
+"""
+from __future__ import annotations
+
+from app.core.config import get_settings
+from app.services.persona_presets import PERSONA_PRESETS
+from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
+from app.services.tts import apply_persona_voices, is_piper_voice
+
+
+def _minimax_gender(voice_id: str) -> str | None:
+    for v in get_settings().curated_voices:
+        if v["id"] == voice_id:
+            return v.get("gender")
+    return None
+
+
+def _piper_gender(voice_id: str) -> str | None:
+    for v in PIPER_VOICES:
+        if v["id"] == voice_id:
+            return v.get("gender")
+    return None
+
+
+class FakeTwin:
+    """Minimal stand-in for the Twin ORM row (attribute access is enough)."""
+
+    def __init__(self) -> None:
+        self.minimax_voice_id = None
+        self.minimax_voice_name = None
+        self.piper_voice_id = None
+        self.piper_voice_name = None
+        self.current_voice_id = None
+        self.current_voice_name = None
+
+
+class TestPresetVoiceIdsAreReal:
+    def test_every_minimax_hint_exists_in_the_catalogue(self):
+        """Persona hints must be CURATED MiniMax voices.
+
+        The curated list is the subset with known-good quality AND gender
+        metadata. A hint outside it is a voice id that may not exist —
+        which is how "English_captivating_female" (the real id is
+        "English_captivating_female1") reached a persona preset.
+        """
+        for slug, preset in PERSONA_PRESETS.items():
+            hint = preset.get("voice_hint")
+            if hint is None:
+                continue
+            assert _minimax_gender(hint) is not None, (
+                f"{slug}: voice_hint {hint!r} is not a curated MiniMax voice"
+            )
+
+    def test_every_piper_hint_exists_in_the_catalogue(self):
+        for slug, preset in PERSONA_PRESETS.items():
+            hint = preset.get("piper_voice_hint")
+            if hint is None:
+                continue
+            assert _piper_gender(hint) is not None, (
+                f"{slug}: piper_voice_hint {hint!r} is not a known Piper voice"
+            )
+
+    def test_minimax_hints_are_not_piper_ids(self):
+        """A Piper id in the MiniMax slot would be rejected by MiniMax."""
+        for slug, preset in PERSONA_PRESETS.items():
+            hint = preset.get("voice_hint")
+            if hint is None:
+                continue
+            assert not is_piper_voice(hint), (
+                f"{slug}: voice_hint {hint!r} belongs to Piper's catalogue"
+            )
+
+
+class TestGenderSurvivesFallback:
+    def test_preset_genders_match(self):
+        for slug, preset in PERSONA_PRESETS.items():
+            mini = preset.get("voice_hint")
+            piper = preset.get("piper_voice_hint")
+            if mini is None or piper is None:
+                continue
+            assert _minimax_gender(mini) == _piper_gender(piper), (
+                f"{slug}: MiniMax voice {mini!r} is "
+                f"{_minimax_gender(mini)} but the Piper fallback {piper!r} is "
+                f"{_piper_gender(piper)} — the character would change gender "
+                f"when the cloud provider is unavailable"
+            )
+
+    def test_spider_man_is_male(self):
+        """Peter Parker is a guy — both his voices must be male."""
+        preset = PERSONA_PRESETS["spider-man"]
+        assert _minimax_gender(preset["voice_hint"]) == "male"
+        assert _piper_gender(preset["piper_voice_hint"]) == "male"
+
+
+class TestApplyPersonaVoices:
+    def test_sets_both_provider_columns(self):
+        twin = FakeTwin()
+        apply_persona_voices(
+            twin,
+            minimax_voice_id="English_Jovialman",
+            piper_voice_id="en_US-bryce-medium",
+        )
+        assert twin.minimax_voice_id == "English_Jovialman"
+        assert twin.piper_voice_id == "en_US-bryce-medium"
+        assert twin.current_voice_id == "English_Jovialman"
+
+    def test_never_cross_files_the_two_catalogues(self):
+        twin = FakeTwin()
+        apply_persona_voices(
+            twin,
+            minimax_voice_id="English_Jovialman",
+            piper_voice_id="en_US-bryce-medium",
+        )
+        assert not is_piper_voice(twin.minimax_voice_id)
+        assert is_piper_voice(twin.piper_voice_id)
+
+    def test_minimax_id_is_not_written_to_the_piper_column(self):
+        """The bug that made Piper raise 'Unknown Piper voice'."""
+        twin = FakeTwin()
+        apply_persona_voices(twin, minimax_voice_id="English_Jovialman")
+        assert twin.piper_voice_id is None
+
+    def test_piper_id_is_not_written_to_the_minimax_column(self):
+        twin = FakeTwin()
+        apply_persona_voices(twin, piper_voice_id="en_US-bryce-medium")
+        assert twin.minimax_voice_id is None
+        assert twin.current_voice_id == "en_US-bryce-medium"
+
+    def test_presets_apply_cleanly_for_every_slug(self):
+        for slug, preset in PERSONA_PRESETS.items():
+            if preset.get("voice_hint") is None:
+                continue
+            twin = FakeTwin()
+            apply_persona_voices(
+                twin,
+                minimax_voice_id=preset["voice_hint"],
+                piper_voice_id=preset.get("piper_voice_hint"),
+            )
+            assert twin.minimax_voice_id == preset["voice_hint"], slug
+            assert twin.piper_voice_id == preset["piper_voice_hint"], slug

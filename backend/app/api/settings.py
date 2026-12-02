@@ -368,19 +368,18 @@ async def switch_persona_preset(
     # Optionally switch voice too
     voice_changed = False
     if req.change_voice and preset["voice_hint"]:
-        from app.services.tts import get_tts, resolve_voice_for_provider
+        from app.services.tts import apply_persona_voices
 
-        tts = get_tts()
-        provider = tts.provider
-        if provider == "minimax":
-            user.twin.minimax_voice_id = preset["voice_hint"]
-            user.twin.minimax_voice_name = preset["voice_hint"]
-        elif provider == "piper":
-            user.twin.piper_voice_id = preset["voice_hint"]
-            user.twin.piper_voice_name = preset["voice_hint"]
-        # Update legacy column too
-        user.twin.current_voice_id = preset["voice_hint"]
-        user.twin.current_voice_name = preset["voice_hint"]
+        # Set BOTH provider columns rather than only the column for the
+        # currently active provider: with TTS_PROVIDER=auto the active
+        # provider is "auto", which matched neither branch and left the
+        # per-provider columns untouched — so switching persona silently
+        # did not change the voice at all.
+        apply_persona_voices(
+            user.twin,
+            minimax_voice_id=preset["voice_hint"],
+            piper_voice_id=preset.get("piper_voice_hint"),
+        )
         voice_changed = True
 
     await db.commit()

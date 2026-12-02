@@ -914,8 +914,16 @@ class TelegramBot:
             user.twin.persona_prompt = preset["persona_prompt"]
         user.twin.persona_summary = preset["summary"]
         if preset["voice_hint"]:
-            from app.services.tts import apply_voice_to_twin
-            apply_voice_to_twin(user.twin, preset["voice_hint"], preset["voice_hint"])
+            from app.services.tts import apply_persona_voices
+
+            # Both provider columns are set: the MiniMax voice is primary
+            # in auto mode, but the Piper voice is what actually speaks when
+            # MiniMax is unavailable, and it must keep the same character.
+            apply_persona_voices(
+                user.twin,
+                minimax_voice_id=preset["voice_hint"],
+                piper_voice_id=preset.get("piper_voice_hint"),
+            )
         await db.commit()
 
     async def _on_persona_callback(self, update, context) -> None:
