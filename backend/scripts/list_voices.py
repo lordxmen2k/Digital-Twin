@@ -22,11 +22,11 @@ def main() -> None:
 
     print()
     print("=" * 70)
-    print("Piper voices")
+    print("Local Kokoro voices")
     print("=" * 70)
-    from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
+    from app.services.kokoro_tts import DEFAULT_VOICES as KOKORO_VOICES
 
-    print(json.dumps(PIPER_VOICES, indent=2))
+    print(json.dumps(KOKORO_VOICES, indent=2))
 
 
 if __name__ == "__main__":

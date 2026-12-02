@@ -68,13 +68,25 @@ apscheduler==3.10.4
 # Falls back to a plain-text PDF if not installed.
 fpdf2==2.7.9
 
-# v6.1.0: Optional local TTS. Only loaded if TTS_PROVIDER=piper.
-# Heavy dep (~50MB) because it bundles ONNX runtime. If you only use
-# MiniMax (TTS_PROVIDER=minimax), you can comment this out to slim the image.
-# Note: piper-tts uses SemVer on PyPI (1.x). 1.8.0 is the latest and
-# requires Python >=3.9 (works on our 3.13). Older versions like 1.2.0
-# have broken dep chains (piper-phonemize).
-piper-tts==1.8.0
+# v6.1.0: Local TTS. Kokoro-82M (Apache 2.0) running on ONNX Runtime.
+# REPLACED Piper: the Piper voices read as flat and robotic, and the
+# complaint about the voice was that it "lacks emotion and relatability,
+# sounds too uniform". Kokoro is a far better model and ships with an
+# expression layer (see app/services/kokoro_tts.py).
+#
+# kokoro-onnx pulls in onnxruntime (also used by faster-whisper),
+# espeakng-loader and phonemizer. espeakng-loader bundles the espeak-ng
+# shared library AND its voice data in the wheel, so there is no apt
+# package to install -- the container image stays slim.
+#
+# The model itself (kokoro-v1.0.onnx, ~325 MB) and the voice pack
+# (voices-v1.0.bin, ~28 MB) are downloaded on first use from the upstream
+# GitHub release into .cache/kokoro/ and cached on disk.
+#
+# Pin: 0.6.1 is the current release. It needs the v1.1 model exports,
+# which report phoneme durations (that is what makes per-sentence pause
+# placement work) and take a float speed input.
+kokoro-onnx==0.6.1
 
 # Dev / test
 pytest==8.3.3

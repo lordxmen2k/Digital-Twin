@@ -58,12 +58,12 @@ class TestCircuitBreaker:
                 raise MiniMaxAccountError(1008, "insufficient balance")
 
         tts._get_minimax = lambda: Boom()  # type: ignore[method-assign]
-        tts._get_piper = lambda: _FakePiper()  # type: ignore[method-assign]
+        tts._get_kokoro = lambda: _FakeKokoro()  # type: ignore[method-assign]
 
         audio = asyncio.run(
-            tts.synthesize("hello", "English_Comedian", "en_US-bryce-medium")
+            tts.synthesize("hello", "English_Comedian", "am_puck")
         )
-        assert audio == b"piper"
+        assert audio == b"kokoro"
         assert "out of credit" in tts.minimax_state
 
     def test_stays_open_for_the_next_call(self):
@@ -76,11 +76,11 @@ class TestCircuitBreaker:
                 raise MiniMaxAccountError(1008, "insufficient balance")
 
         tts._get_minimax = lambda: Boom()  # type: ignore[method-assign]
-        tts._get_piper = lambda: _FakePiper()  # type: ignore[method-assign]
+        tts._get_kokoro = lambda: _FakeKokoro()  # type: ignore[method-assign]
 
         for _ in range(5):
             asyncio.run(
-                tts.synthesize("hello", "English_Comedian", "en_US-bryce-medium")
+                tts.synthesize("hello", "English_Comedian", "am_puck")
             )
 
         # Only the FIRST call may have touched MiniMax. The rest go
@@ -100,12 +100,12 @@ class TestCircuitBreaker:
         assert tts.minimax_state == "ok"
 
 
-class _FakePiper:
+class _FakeKokoro:
     async def synthesize(self, text, voice_id, **kw):
-        return b"piper"
+        return b"kokoro"
 
     async def synthesize_cached(self, text, voice_id, cache_key, **kw):
-        return b"piper"
+        return b"kokoro"
 
 
 class TestVoiceCatalogue:

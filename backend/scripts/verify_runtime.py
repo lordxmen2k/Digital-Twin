@@ -3,7 +3,7 @@
 
 Checks, in order:
   1. TTS voice resolution for the active provider (+ the auto fallback voice)
-  2. That a voice can actually be synthesized (MiniMax -> local Piper fallback)
+  2. That a voice can actually be synthesized (MiniMax -> local Kokoro fallback)
   3. That the Whisper model resolves from the on-disk cache (no download)
   4. Reference-photo routing: named character -> costume, casual context -> actor
 
@@ -34,14 +34,14 @@ class _Twin:
     """Stand-in for the ORM Twin row (the resolver only reads attributes).
 
     Mirrors a twin with the Spider-Man persona applied: a male MiniMax
-    voice with a matching male Piper fallback. The persona decides the
-    character; the fallback has to keep the same gender.
+    voice with a matching male local Kokoro fallback. The persona decides
+    the character; the fallback has to keep the same gender.
     """
 
     minimax_voice_id = "English_Comedian"
     minimax_voice_name = "Comedian"
-    piper_voice_id = "en_US-bryce-medium"
-    piper_voice_name = "Bryce (US, male, young)"
+    local_voice_id = "am_puck"
+    local_voice_name = "Puck (US, male, quick)"
     current_voice_id = "English_Comedian"
     current_voice_name = "Comedian"
 
@@ -49,15 +49,15 @@ class _Twin:
 def _gender_of(voice_id: str | None) -> str | None:
     """Gender for a voice id from either provider's catalogue."""
     from app.core.config import get_settings
+    from app.services.kokoro_tts import DEFAULT_VOICES as KOKORO_VOICES
     from app.services.minimax_voice_catalogue import MINIMAX_VOICE_GENDER
-    from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
 
     if not voice_id:
         return None
     for v in get_settings().curated_voices:
         if v["id"] == voice_id:
             return v.get("gender")
-    for v in PIPER_VOICES:
+    for v in KOKORO_VOICES:
         if v["id"] == voice_id:
             return v.get("gender")
     return MINIMAX_VOICE_GENDER.get(voice_id)
@@ -72,7 +72,7 @@ async def test_voice_resolution() -> None:
     )
 
     tts = get_tts()
-    check("tts provider is minimax/auto/piper", tts.provider in ("minimax", "auto", "piper"),
+    check("tts provider is minimax/auto/kokoro", tts.provider in ("minimax", "auto", "kokoro"),
           f"provider={tts.provider}")
 
     twin = _Twin()
@@ -83,8 +83,8 @@ async def test_voice_resolution() -> None:
 
     fallback = resolve_fallback_voice_for_provider(twin, tts.provider)
     if tts.provider == "auto":
-        check("fallback voice is a valid Piper voice",
-              fallback is not None and fallback.startswith("en_US"),
+        check("fallback voice is a valid local Kokoro voice",
+              fallback is not None and fallback[:1] in ("a", "b"),
               f"fallback={fallback}")
         check("fallback voice has the same gender as the active voice",
               _gender_of(fallback) == _gender_of(voice_id),
@@ -96,9 +96,9 @@ async def test_voice_resolution() -> None:
     check("default MiniMax voice is female",
           DEFAULT_VOICES["minimax"][0] == "English_Upbeat_Woman",
           f"default={DEFAULT_VOICES['minimax'][0]}")
-    check("default Piper voice is female",
-          DEFAULT_VOICES["piper"][0] == "en_US-amy-medium",
-          f"default={DEFAULT_VOICES['piper'][0]}")
+    check("default local voice is female",
+          DEFAULT_VOICES["kokoro"][0] == "af_heart",
+          f"default={DEFAULT_VOICES['kokoro'][0]}")
 
 
 async def test_synthesis() -> None:
@@ -122,7 +122,7 @@ async def test_synthesis() -> None:
         head = audio[:4]
         is_wav = head == b"RIFF"
         is_mp3 = head[:2] == b"\xff\xfb" or head[:3] == b"ID3"
-        check("audio is a valid WAV (local Piper) or MP3 (MiniMax)", is_wav or is_mp3,
+        check("audio is a valid WAV (local Kokoro) or MP3 (MiniMax)", is_wav or is_mp3,
               f"magic={head!r} wav={is_wav} mp3={is_mp3}")
     except Exception as exc:  # noqa: BLE001
         check("voice synthesized", False, f"{type(exc).__name__}: {exc}")

@@ -333,7 +333,7 @@ async def list_curated_voices():
 
     Returns voices for the currently active TTS provider. Each provider
     has its own catalog (MiniMax uses English_Upbeat_Woman style IDs,
-    Piper uses en_US-amy-medium style IDs).
+    the local Kokoro engine uses am_puck / af_heart style IDs).
     """
     from app.services.tts import get_tts
 
@@ -375,7 +375,7 @@ async def get_voice_sample(voice_id: str, request: Request):
             cache_key=cache_key,
         )
         # synthesize_cached returns raw audio bytes, not a tuple. It also
-        # returns WAV when the local Piper fallback produced the sample and
+        # returns WAV when the local Kokoro fallback produced the sample and
         # MP3 when MiniMax did, so the media type has to follow the bytes.
         is_wav = audio[:4] == b"RIFF"
         media_type = "audio/wav" if is_wav else "audio/mpeg"

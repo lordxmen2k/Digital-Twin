@@ -4,7 +4,7 @@ This exercises the SAME call the Telegram bot makes:
 
     WhisperTranscriber.transcribe_bytes(audio_bytes, suffix=".ogg")
 
-with audio produced by the local Piper TTS, encoded to OGG the way
+with audio produced by the local Kokoro TTS, encoded to OGG the way
 Telegram encodes voice messages. A synthetic tone would NOT prove this
 works: it decodes fine but transcribes to an empty string, which is a
 different code path from the one that was broken.
@@ -23,7 +23,7 @@ import wave
 from pathlib import Path
 
 PHRASE = "send me a picture of aunt may"
-VOICE = "en_US-amy-medium"
+VOICE = "af_heart"
 
 STOPWORDS = {"a", "an", "the", "of", "to", "me", "my", "is", "it", "and"}
 
@@ -45,10 +45,10 @@ def _overlap(reference: str, hypothesis: str) -> float:
 
 
 def synthesize_speech() -> bytes:
-    """Real speech as WAV bytes, from the local Piper voice."""
-    from app.services.piper_tts import get_piper_tts
+    """Real speech as WAV bytes, from the local Kokoro voice."""
+    from app.services.kokoro_tts import get_kokoro_tts
 
-    return asyncio.run(get_piper_tts().synthesize(PHRASE, VOICE))
+    return asyncio.run(get_kokoro_tts().synthesize(PHRASE, VOICE))
 
 
 def wav_to_ogg_vorbis(wav_bytes: bytes) -> bytes:
@@ -157,7 +157,7 @@ def main() -> int:
     print(f"[INFO] av={av.__version__} faster-whisper={faster_whisper.__version__}")
 
     wav = synthesize_speech()
-    print(f"[INFO] synthesized {len(wav)} bytes of speech via Piper ({VOICE})")
+    print(f"[INFO] synthesized {len(wav)} bytes of speech via Kokoro ({VOICE})")
 
     payloads: list[tuple[str, bytes, str]] = [("wav", wav, ".wav")]
 

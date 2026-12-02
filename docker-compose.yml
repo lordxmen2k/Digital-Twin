@@ -184,9 +184,9 @@ services:
       CHAT_MODE: ${CHAT_MODE:-persona}
       # TTS provider. Options:
       #   minimax - MiniMax cloud TTS (best quality, requires MINIMAX_API_KEY)
-      #   piper   - Local Piper TTS (offline, lower quality, free)
-      #   auto    - Try MiniMax first, fall back to Piper on error
-      TTS_PROVIDER: ${TTS_PROVIDER:-piper}
+      #   kokoro  - Local Kokoro-82M TTS (offline, free, very expressive)
+      #   auto    - Try MiniMax first, fall back to Kokoro on error
+      TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
       # HuggingFace cache (Whisper model downloads). Keep under /home/app so
       # the non-root user owns it; faster-whisper defaults to ~/.cache/huggingface.
       HF_HOME: /home/app/.cache/huggingface
@@ -229,8 +229,8 @@ services:
     #
     # - persona_refs:    downloaded photos for MCU character lookups
     # - whisper cache:   faster-whisper model + segment cache
-    # - tts cache:       Piper/MiniMax voice samples + model files
-    # - piper cache:     local Piper voice models (.onnx + .onnx.json)
+    # - tts cache:       MiniMax voice samples + model files
+    # - kokoro cache:    local Kokoro model (325 MB) + voice pack (28 MB)
     # - huggingface:     HF hub cache (some libs use this path instead)
     #
     # Note: named volumes (comfyui_data, ollama_data) are already in place
@@ -239,7 +239,7 @@ services:
       - ./backend/data/persona_refs:/app/backend/data/persona_refs:rw
       - ./backend/.cache/whisper:/app/backend/.cache/whisper:rw
       - ./backend/.cache/tts:/app/backend/.cache/tts:rw
-      - ./backend/.cache/piper:/app/backend/.cache/piper:rw
+      - ./backend/.cache/kokoro:/app/backend/.cache/kokoro:rw
       - ./backend/.cache/huggingface:/home/app/.cache/huggingface:rw
 
   # ── Frontend ──────────────────────────────────────────────────────────────

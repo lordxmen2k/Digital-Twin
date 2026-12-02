@@ -57,6 +57,7 @@ COPY --from=builder --chown=app:app /build/backend /app/backend
 # These mirror the defaults in app/core/config.py.
 RUN mkdir -p /app/backend/.cache/tts \
                 /app/backend/.cache/whisper \
+                /app/backend/.cache/kokoro \
                 /app/backend/data/generated_images \
                 /home/app/.cache/huggingface \
                 /home/app/.cache/huggingface/xet \

@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     minimax_text_normalization_mode: str = "quality"
     # How long to stop calling MiniMax after the account reports it cannot
     # pay (error 1008/2053/2057/2067). While the breaker is open the bot
-    # goes straight to the local Piper voice instead of firing doomed
+    # goes straight to the local Kokoro voice instead of firing doomed
     # requests on every message. It re-probes automatically afterwards, so
     # topping up the account needs no config change.
     minimax_balance_cooldown_seconds: int = 300
@@ -132,17 +132,49 @@ class Settings(BaseSettings):
     # ── TTS provider selection ──
     # Which TTS backend to use. Options:
     #   minimax - MiniMax cloud TTS (best quality, requires MINIMAX_API_KEY)
-    #   piper   - Local Piper TTS (offline, lower quality, free)
-    #   auto    - Try MiniMax first, fall back to Piper if unavailable
+    #   kokoro  - Local Kokoro-82M TTS (offline, free, far more expressive)
+    #   auto    - Try MiniMax first, fall back to Kokoro if unavailable
+    # "piper" is accepted as a legacy alias for "kokoro" so an old .env
+    # does not break, but Piper itself is no longer installed.
     # Default: minimax (existing behavior)
     tts_provider: str = "minimax"
 
-    # Piper TTS config (only used when tts_provider is "piper" or "auto" fallback)
-    piper_model_dir: Path = Path("./.cache/piper")
-    piper_default_voice: str = "en_US-amy-medium"  # female, warm, medium quality
-    piper_length_scale: float = 1.0  # >1 slower, <1 faster
-    piper_noise_scale: float = 0.667  # expressiveness
-    piper_noise_w_scale: float = 0.8  # phoneme break variability
+    # ── Kokoro local TTS ────────────────────────────────────────────────
+    # Kokoro-82M (Apache 2.0) running on ONNX Runtime. Replaced Piper
+    # because Piper reads as flat and robotic -- the complaint was that
+    # the voice "lacks emotion and sounds too uniform".
+    kokoro_model_dir: Path = Path("./.cache/kokoro")
+    kokoro_model_url: str = (
+        "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+        "model-files-v1.1/kokoro-v1.0.onnx"
+    )
+    kokoro_voices_url: str = (
+        "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+        "model-files-v1.1/voices-v1.0.bin"
+    )
+    kokoro_default_voice: str = "af_heart"  # grade A, American female
+    kokoro_speed: float = 1.0  # 0.5 - 2.0
+    # Pacing. Kokoro leaves its own short gap after a full stop, which runs
+    # a dialogue together. These top the gap up to what the text asks for.
+    # Measured: a longer sentence pause raises the loudness movement of the
+    # delivery (rms cv 0.75 -> 0.83) without touching the pitch arc.
+    kokoro_sentence_pause: float = 0.35
+    kokoro_clause_pause: float = 0.12
+
+    # ── Expression layer ────────────────────────────────────────────────
+    # "Lacks emotion, sounds too uniform" is measurable: flat speech has a
+    # narrow pitch range and per-sentence loudness that never moves. These
+    # knobs drive an expression pass ON TOP of the model's own render --
+    # the model's continuous render is the expressive one (see
+    # app/services/kokoro_tts.py for the measurement that settled this).
+    kokoro_expression_enabled: bool = True
+    # Peak-to-peak loudness movement applied per sentence, in dB. This is
+    # the part of the delivery that can be varied without touching the
+    # voice's timbre.
+    kokoro_gain_variation_db: float = 1.5
+    # Semitones to shift the CLOSING cadence of the reply by. Above ~1.0
+    # the voice starts to sound like it is singing.
+    kokoro_pitch_variation: float = 0.8
 
     # Curated voice list (the reliable ones from the audit)
     curated_voices: list[dict] = Field(

@@ -378,7 +378,7 @@ async def switch_persona_preset(
         apply_persona_voices(
             user.twin,
             minimax_voice_id=preset["voice_hint"],
-            piper_voice_id=preset.get("piper_voice_hint"),
+            local_voice_id=preset.get("local_voice_hint"),
         )
         voice_changed = True
 
@@ -452,23 +452,14 @@ async def update_voice(
     valid_ids = {v["id"] for v in tts.list_voices()}
     if req.voice_id not in valid_ids:
         raise HTTPException(400, f"Unknown voice_id for provider {tts.provider}: {req.voice_id}")
-    # Write to the per-provider column based on active TTS_PROVIDER
-    # so switching providers preserves the user's voice choice.
-    if tts.provider == "piper":
-        user.twin.piper_voice_id = req.voice_id
-        user.twin.piper_voice_name = req.voice_name
-    elif tts.provider == "minimax":
-        user.twin.minimax_voice_id = req.voice_id
-        user.twin.minimax_voice_name = req.voice_name
-    else:
-        # auto: write to both
-        user.twin.piper_voice_id = req.voice_id
-        user.twin.piper_voice_name = req.voice_name
-        user.twin.minimax_voice_id = req.voice_id
-        user.twin.minimax_voice_name = req.voice_name
-    # Legacy column for backward compat
-    user.twin.current_voice_id = req.voice_id
-    user.twin.current_voice_name = req.voice_name
+    # Write to the per-provider column that owns this voice id, so switching
+    # providers preserves the user's voice choice. apply_voice_to_twin files
+    # the id under the provider whose catalogue contains it -- a MiniMax id
+    # must never land in the local column, or Kokoro raises
+    # "Unknown Kokoro voice" the moment it is the provider that runs.
+    from app.services.tts import apply_voice_to_twin
+
+    apply_voice_to_twin(user.twin, req.voice_id, req.voice_name)
     await db.commit()
     logger.info(
         "voice_changed",

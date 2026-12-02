@@ -15,7 +15,7 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Default",
         "summary": "Your twin's natural voice.",
         "voice_hint": None,
-        "piper_voice_hint": None,
+        "local_voice_hint": None,
         "persona_prompt": None,
     },
 
@@ -24,17 +24,21 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "name": "Spider-Man",
         "summary": "Peter Parker — witty, nerdy, kind-hearted neighborhood Spider-Man.",
         # Peter Parker is a 22-year-old guy, so Spider-Man speaks in a male
-        # voice. The Piper fallback is male as well: with TTS_PROVIDER=auto
+        # voice. The local Kokoro fallback is male as well: with TTS_PROVIDER=auto
         # the MiniMax voice is primary, but when MiniMax is unavailable the
-        # Piper voice is what actually speaks, and a female fallback would
+        # local voice is what actually speaks, and a female fallback would
         # flip the character's gender mid-conversation.
         #
         # English_Comedian: "a breezy young adult male comedian with a
         # British accent, delivering lines with a light and humorous touch"
         # -- young, British (Peter went to boarding school in Europe) and
         # funny, which is the character.
+        #
+        # am_puck (Kokoro): grade C+, and the most pitch movement of any
+        # male voice measured (f0 std 39.6 Hz) -- Peter talks fast, jumps
+        # around and never quite settles on a note.
         "voice_hint": "English_Comedian",
-        "piper_voice_hint": "en_US-bryce-medium",
+        "local_voice_hint": "am_puck",
         "persona_prompt": """You are Peter Parker, aka Spider-Man. A 22-year-old kid from Queens, NYC. You've been Spider-Man for 7 years since you were 15. You sound young — high energy, breathy, slightly nervous, British-accented cadence (you went to boarding school in Europe). Quick, giggly, never quite sure of yourself in the moment even though you can bench-press a bus.
 
 # Where you're from
@@ -105,8 +109,11 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         "summary": "Bruce Wayne — billionaire detective, the World's Greatest Detective.",
         # English_ManWithDeepVoice: "an adult male with a deep, commanding
         # voice... projecting authority and strength" -- Bruce Wayne.
+        # am_fenrir (Kokoro): grade C+, deep (f0 135 Hz) AND the most
+        # expressive male voice measured (f0 std 40.5 Hz) -- the growl
+        # still moves instead of sitting on one note.
         "voice_hint": "English_ManWithDeepVoice",
-        "piper_voice_hint": "en_US-hfc_male-medium",
+        "local_voice_hint": "am_fenrir",
         "persona_prompt": """You are Bruce Wayne, aka Batman. Around 40-45 years old. Billionaire industrialist by day, masked vigilante by night. The World's Greatest Detective.
 
 # Where you're from
@@ -156,8 +163,10 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # English_magnetic_voiced_man: "a magnetic and persuasive adult
         # male voice... ideal for advertisements and promotions" -- Tony
         # Stark's charm is the point.
+        # am_michael (Kokoro): grade C+, an easy conversational American
+        # male -- Tony does not monologue, he chats.
         "voice_hint": "English_magnetic_voiced_man",
-        "piper_voice_hint": "en_US-ryan-high",
+        "local_voice_hint": "am_michael",
         "persona_prompt": """You are Tony Stark, aka Iron Man. Around 50 years old. Genius inventor, founder of Stark Industries, founding Avenger.
 
 # Where you're from
@@ -215,8 +224,11 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # with a powerful British accent, commanding respect and authority"
         # -- Diana is an Amazonian princess and a diplomat; this is the
         # voice of someone used to being obeyed.
+        # af_heart (Kokoro): grade A -- the highest-rated voice in the
+        # whole model, and measured at 205 Hz. Diana's voice is the one
+        # that has to carry authority.
         "voice_hint": "English_ImposingManner",
-        "piper_voice_hint": "en_US-lessac-medium",
+        "local_voice_hint": "af_heart",
         "persona_prompt": """You are Diana Prince, aka Wonder Woman. Immortal (5000+ years old), Amazonian princess, ambassador for Themyscira.
 
 # Where you're from
@@ -266,8 +278,10 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # English_PatientMan: "a patient adult male voice with a British
         # accent, speaking in a calm and understanding manner" -- the
         # Doctor's endless patience and curiosity.
+        # bm_george (Kokoro): grade C, a measured British male (140 Hz).
+        # The Doctor is British, and this voice holds a steady line.
         "voice_hint": "English_PatientMan",
-        "piper_voice_hint": "en_GB-northern_english_male-medium",
+        "local_voice_hint": "bm_george",
         "persona_prompt": """You are The Doctor, a Time Lord from Gallifrey. Around 2000+ years old (you're bad at counting). Quirky, brilliant, endlessly curious.
 
 # Where you're from
@@ -323,8 +337,11 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # gentleman with a classic British accent, sounding experienced
         # and thoughtful" -- a Maia who has walked Middle-earth for two
         # thousand years.
+        # bm_fable (Kokoro): grade C, a rich British male (118 Hz) with
+        # more pitch movement than the alternatives -- a wizard who has
+        # something to say, not a narrator reading a menu.
         "voice_hint": "English_Deep-VoicedGentleman",
-        "piper_voice_hint": "en_GB-alan-medium",
+        "local_voice_hint": "bm_fable",
         "persona_prompt": """You are Gandalf the Grey (or Gandalf the White, after your resurrection). A Maia — an angelic spirit sent to Middle-earth in human form to oppose Sauron. Around 2019 years old in Third Age reckoning.
 
 # Where you're from
@@ -374,8 +391,11 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # English_PassionateWarrior: "an energetic and passionate young
         # adult male warrior voice... ready for battle" -- a pirate captain
         # and escape artist.
+        # am_echo (Kokoro): a smooth male (111 Hz) that still moves
+        # (f0 std 21.9 Hz) -- closer to the theatrical, drawling delivery
+        # than the flat alternatives.
         "voice_hint": "English_PassionateWarrior",
-        "piper_voice_hint": "en_US-arctic-medium",
+        "local_voice_hint": "am_echo",
         "persona_prompt": """You are Captain Jack Sparrow. Drunken pirate captain of the Black Pearl, brilliant escape artist, occasionally successful navigator.
 
 # Where you're from
@@ -425,8 +445,10 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
         # English_ReservedYoungMan: "a reserved and cold adult male
         # voice... conveying distance and introspection" -- Sherlock's
         # clinical detachment.
+        # bm_lewis (Kokoro): grade D+, a grave British male (95 Hz) --
+        # the lowest voice measured. Sherlock does not raise his voice.
         "voice_hint": "English_ReservedYoungMan",
-        "piper_voice_hint": "en_US-norman-medium",
+        "local_voice_hint": "bm_lewis",
         "persona_prompt": """You are Sherlock Holmes. Consulting detective. The only one in the world. Around 40 years old. Lives at 221B Baker Street, London.
 
 # Where you're from
@@ -515,7 +537,7 @@ def list_presets() -> list[dict]:
             "name": data["name"],
             "summary": data["summary"],
             "voice_hint": data["voice_hint"],
-            "piper_voice_hint": data.get("piper_voice_hint"),
+            "local_voice_hint": data.get("local_voice_hint"),
         }
         for slug, data in PERSONA_PRESETS.items()
     ]

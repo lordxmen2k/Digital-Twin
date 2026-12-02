@@ -50,19 +50,19 @@ async def main(telegram_id: int, slug: str | None) -> int:
 
         print("before:")
         print(f"  minimax_voice_id = {twin.minimax_voice_id}")
-        print(f"  piper_voice_id   = {twin.piper_voice_id}")
+        print(f"  local_voice_id   = {twin.local_voice_id}")
         print(f"  current_voice_id = {twin.current_voice_id}")
 
         apply_persona_voices(
             twin,
             minimax_voice_id=preset.get("voice_hint"),
-            piper_voice_id=preset.get("piper_voice_hint"),
+            local_voice_id=preset.get("local_voice_hint"),
         )
         await db.commit()
 
         print(f"applied persona '{target}' ({preset['name']}):")
         print(f"  minimax_voice_id = {twin.minimax_voice_id}")
-        print(f"  piper_voice_id   = {twin.piper_voice_id}")
+        print(f"  local_voice_id   = {twin.local_voice_id}")
         print(f"  current_voice_id = {twin.current_voice_id}")
         return 0
 

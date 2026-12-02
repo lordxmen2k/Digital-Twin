@@ -98,11 +98,13 @@ class Twin(Base):
     current_voice_id: Mapped[str] = mapped_column(String(100))  # Active voice
     current_voice_name: Mapped[str] = mapped_column(String(100))
     # Per-provider voice preferences. Voice IDs are provider-specific
-    # (e.g., Piper uses 'en_US-amy-medium', MiniMax uses 'English_Upbeat_Woman'),
+    # (e.g., local Kokoro uses 'am_puck', MiniMax uses 'English_Upbeat_Woman'),
     # so each provider needs its own saved ID. Set by the voice picker UI
-    # or by the TTS facade on first synthesis. Added in migration 20260918_0001.
-    piper_voice_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    piper_voice_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # or by the TTS facade on first synthesis. Added in migration 20260918_0001,
+    # renamed from piper_* to local_* in 20261202_0001 when Kokoro replaced
+    # Piper as the local engine.
+    local_voice_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    local_voice_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     minimax_voice_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     minimax_voice_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     voice_profiles: Mapped[list[dict]] = mapped_column(

@@ -159,7 +159,7 @@ async def main() -> int:
     print("     AUTO CONSUMPTION is enabled (error 2067 is exactly that).")
     print()
     print("The app keeps working meanwhile: TTS_PROVIDER=auto falls back to the")
-    print("local Piper voice, and a circuit breaker stops the doomed requests.")
+    print("local Kokoro voice, and a circuit breaker stops the doomed requests.")
     print("The cloud voice returns automatically within")
     print(f"  {s.minimax_balance_cooldown_seconds}s of the credit landing.")
     print("=" * 74)

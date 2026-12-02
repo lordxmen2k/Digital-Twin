@@ -165,7 +165,8 @@ or social surface. See [docs/SPEC_V3_PRIVATE_SUITE.md](docs/SPEC_V3_PRIVATE_SUIT
 - **Frontend**: Next.js 14 (App Router) + React 18 + TypeScript
 - **LLM**: Ollama with Qwen 2.5 7B (chat) + bge-large (embeddings)
 - **STT**: faster-whisper large-v3 on CPU
-- **TTS**: MiniMax T2A v2 (only external service, used for outgoing audio)
+- **TTS**: MiniMax T2A v2 (primary), with a fully local **Kokoro-82M** fallback
+  (ONNX Runtime) so voice replies keep working with no cloud credit
 - **Bot**: python-telegram-bot
 - **Search**: SearXNG (optional)
 

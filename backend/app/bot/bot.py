@@ -917,12 +917,13 @@ class TelegramBot:
             from app.services.tts import apply_persona_voices
 
             # Both provider columns are set: the MiniMax voice is primary
-            # in auto mode, but the Piper voice is what actually speaks when
-            # MiniMax is unavailable, and it must keep the same character.
+            # in auto mode, but the local Kokoro voice is what actually
+            # speaks when MiniMax is unavailable, and it must keep the same
+            # character.
             apply_persona_voices(
                 user.twin,
                 minimax_voice_id=preset["voice_hint"],
-                piper_voice_id=preset.get("piper_voice_hint"),
+                local_voice_id=preset.get("local_voice_hint"),
             )
         await db.commit()
 
@@ -969,8 +970,8 @@ class TelegramBot:
                     return
                 twin = (await db.execute(select(Twin).where(Twin.user_id == user.id))).scalar_one()
                 # File the voice under the provider that owns it. A MiniMax
-                # id in the Piper column would make Piper raise
-                # "Unknown Piper voice" when it is the one that runs.
+                # id in the local column would make Kokoro raise
+                # "Unknown Kokoro voice" when it is the one that runs.
                 from app.services.tts import apply_voice_to_twin
                 apply_voice_to_twin(twin, voice_id, voice_name)
                 await db.commit()
