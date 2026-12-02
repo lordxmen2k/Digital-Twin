@@ -92,8 +92,19 @@ class UnifiedTTS:
             self._piper = get_piper_tts()
         return self._piper
 
-    async def synthesize(self, text: str, voice_id: str, **kwargs: Any) -> bytes:
-        """Synthesize text to audio bytes. Returns WAV (Piper) or MP3 (MiniMax)."""
+    async def synthesize(
+        self, text: str, voice_id: str, fallback_voice_id: str | None = None, **kwargs: Any
+    ) -> bytes:
+        """Synthesize text to audio bytes. Returns WAV (Piper) or MP3 (MiniMax).
+
+        Args:
+            text: text to speak
+            voice_id: voice for the ACTIVE provider
+            fallback_voice_id: voice for the fallback provider. Only used in
+                "auto" mode when MiniMax fails. Must be a valid voice for
+                that provider — passing a MiniMax voice id to Piper raises
+                "Unknown Piper voice".
+        """
         # Strip markdown before sending to TTS — engines read "*word*"
         # literally as "asterisk word asterisk".
         text = clean_for_tts(text)
@@ -108,15 +119,22 @@ class UnifiedTTS:
         try:
             return await self._get_minimax().synthesize(text, voice_id, **kwargs)
         except Exception as e:
+            fb_voice = self._resolve_fallback_voice(voice_id, fallback_voice_id)
             logger.warning(
                 "tts_minimax_failed_falling_back_to_piper",
                 voice_id=voice_id,
+                fallback_voice_id=fb_voice,
                 error=str(e),
             )
-            return await self._get_piper().synthesize(text, voice_id, **kwargs)
+            return await self._get_piper().synthesize(text, fb_voice, **kwargs)
 
     async def synthesize_cached(
-        self, text: str, voice_id: str, cache_key: str, **kwargs: Any
+        self,
+        text: str,
+        voice_id: str,
+        cache_key: str,
+        fallback_voice_id: str | None = None,
+        **kwargs: Any,
     ) -> bytes:
         if self._provider == "piper":
             return await self._get_piper().synthesize_cached(text, voice_id, cache_key)
@@ -130,13 +148,38 @@ class UnifiedTTS:
                 text, voice_id, cache_key, **kwargs
             )
         except Exception as e:
+            fb_voice = self._resolve_fallback_voice(voice_id, fallback_voice_id)
             logger.warning(
                 "tts_minimax_cached_failed_falling_back_to_piper",
                 voice_id=voice_id,
+                fallback_voice_id=fb_voice,
                 cache_key=cache_key,
                 error=str(e),
             )
-            return await self._get_piper().synthesize_cached(text, voice_id, cache_key)
+            return await self._get_piper().synthesize_cached(text, fb_voice, cache_key)
+
+    def _resolve_fallback_voice(
+        self, voice_id: str, fallback_voice_id: str | None
+    ) -> str:
+        """Pick a voice Piper can actually load.
+
+        The caller's ``voice_id`` belongs to the ACTIVE provider (MiniMax in
+        "auto" mode). Piper has its own voice catalogue, so a MiniMax id like
+        "English_Upbeat_Woman" would make Piper raise
+        "Unknown Piper voice". Priority:
+
+          1. the caller-supplied fallback voice, if Piper knows it
+          2. the active voice, if it happens to be a Piper voice
+          3. Piper's default
+        """
+        from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
+
+        piper_ids = {v["id"] for v in PIPER_VOICES}
+        if fallback_voice_id and fallback_voice_id in piper_ids:
+            return fallback_voice_id
+        if voice_id in piper_ids:
+            return voice_id
+        return DEFAULT_VOICES["piper"][0]
 
     def list_voices(self) -> list[dict]:
         """Return the voices available from the active provider.
@@ -166,10 +209,11 @@ def get_tts() -> UnifiedTTS:
 
 # ── Provider voice defaults (used when user hasn't picked yet) ───────────────
 # These match the first voice in each provider's catalog so new users get
-# a working voice immediately.
+# a working voice immediately. Both defaults are FEMALE — the twin speaks
+# with a female voice unless the user picks another one in /voice.
 DEFAULT_VOICES = {
     "piper": ("en_US-amy-medium", "Amy (US, female, friendly)"),
-    "minimax": ("English_Trustworth_Man", "Trustworthy Man"),
+    "minimax": ("English_Upbeat_Woman", "Upbeat Woman"),
 }
 
 
@@ -182,11 +226,18 @@ def resolve_voice_for_provider(twin, provider: str) -> tuple[str, str]:
 
     Args:
         twin: a Twin ORM instance (any attribute access works)
-        provider: 'piper' or 'minimax'
+        provider: 'piper', 'minimax' or 'auto'
 
     Returns:
         (voice_id, voice_name) tuple
     """
+    # 'auto' tries MiniMax FIRST, so the MiniMax voice is the one that
+    # actually gets used. Resolve it explicitly instead of falling through
+    # to the legacy column — and instead of handing a MiniMax voice id to
+    # Piper on the fallback path (Piper would raise "Unknown Piper voice").
+    if provider == "auto":
+        provider = "minimax"
+
     # 1. Try per-provider column
     if provider == "piper":
         voice_id = getattr(twin, "piper_voice_id", None)
@@ -208,3 +259,44 @@ def resolve_voice_for_provider(twin, provider: str) -> tuple[str, str]:
     # 3. Last resort: legacy current_voice_id (probably a MiniMax ID)
     return getattr(twin, "current_voice_id", DEFAULT_VOICES["piper"][0]), \
            getattr(twin, "current_voice_name", DEFAULT_VOICES["piper"][1])
+
+
+def resolve_fallback_voice_for_provider(twin, provider: str) -> str | None:
+    """Return the voice to use when the ACTIVE provider fails.
+
+    In 'auto' mode the active provider is MiniMax and the fallback is
+    Piper, so the fallback voice must be a PIPER voice id — not the
+    MiniMax one that was just tried.
+    """
+    if provider != "auto":
+        return None
+    voice_id, _ = resolve_voice_for_provider(twin, "piper")
+    return voice_id
+
+
+def is_piper_voice(voice_id: str) -> bool:
+    """True if the id belongs to Piper's voice catalogue."""
+    from app.services.piper_tts import DEFAULT_VOICES as PIPER_VOICES
+
+    return voice_id in {v["id"] for v in PIPER_VOICES}
+
+
+def apply_voice_to_twin(twin, voice_id: str, voice_name: str) -> None:
+    """Persist a voice choice onto the twin's per-provider columns.
+
+    A voice id belongs to exactly ONE provider's catalogue. Writing a
+    MiniMax id ("English_Upbeat_Woman") into the Piper column makes Piper
+    raise "Unknown Piper voice" the moment it is the provider that actually
+    runs — and vice versa. So the id is filed under the provider that
+    owns it, and the other provider keeps its own last-known-good voice.
+    """
+    if is_piper_voice(voice_id):
+        twin.piper_voice_id = voice_id
+        twin.piper_voice_name = voice_name
+    else:
+        twin.minimax_voice_id = voice_id
+        twin.minimax_voice_name = voice_name
+
+    # Legacy column — kept in sync for anything still reading it.
+    twin.current_voice_id = voice_id
+    twin.current_voice_name = voice_name

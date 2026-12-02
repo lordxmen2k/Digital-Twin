@@ -217,6 +217,7 @@ services:
     # - persona_refs:    downloaded photos for MCU character lookups
     # - whisper cache:   faster-whisper model + segment cache
     # - tts cache:       Piper/MiniMax voice samples + model files
+    # - piper cache:     local Piper voice models (.onnx + .onnx.json)
     # - huggingface:     HF hub cache (some libs use this path instead)
     #
     # Note: named volumes (comfyui_data, ollama_data) are already in place
@@ -225,6 +226,7 @@ services:
       - ./backend/data/persona_refs:/app/backend/data/persona_refs:rw
       - ./backend/.cache/whisper:/app/backend/.cache/whisper:rw
       - ./backend/.cache/tts:/app/backend/.cache/tts:rw
+      - ./backend/.cache/piper:/app/backend/.cache/piper:rw
       - ./backend/.cache/huggingface:/home/app/.cache/huggingface:rw
 
   # ── Frontend ──────────────────────────────────────────────────────────────
@@ -271,6 +273,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.comfyui
+      args:
+        # The SDXL checkpoints (~13.7 GB) already live in the pinned
+        # comfyui_data volume. Re-downloading them at build time would
+        # add ~1 hour to every rebuild for nothing.
+        # Set COMFYUI_SKIP_DOWNLOAD=0 in .env if you ever want to bake
+        # the weights into the image instead (fresh clone, no volume).
+        COMFYUI_SKIP_DOWNLOAD: ${COMFYUI_SKIP_DOWNLOAD:-1}
     image: twin-comfyui:latest
     container_name: twin-comfyui
     restart: unless-stopped
@@ -302,9 +311,39 @@ services:
       retries: 5
       start_period: 300s
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Named volumes — PINNED with explicit `name:` on purpose.
+#
+# Why: Docker prefixes volume names with the compose PROJECT name, which is
+# derived from the directory name. When this project was moved from
+# `Digital-Twin` to `Digital-Twin-Local`, the project name changed to
+# `digital-twin-local` and compose created BRAND NEW EMPTY volumes — while
+# the real data (Postgres history, 41 GB of Ollama models, the SDXL
+# checkpoints) stayed in the old `digital-twin_*` volumes. The stack came up
+# with an empty database.
+#
+# Pinning `name:` makes the volume identity independent of the directory
+# name, so moving or renaming the project can never orphan the data again.
+# Do NOT rename these without first copying the data across.
+#
+#   postgres_data -> Postgres 15 cluster (conversation history, twins)
+#   redis_data    -> cache / Celery broker state
+#   ollama_data   -> Ollama models (qwen2.5 7B chat + bge-large embeddings)
+#   comfyui_data  -> ComfyUI tree + SDXL/Juggernaut checkpoints (~13.7 GB)
+#   searxng_data  -> SearXNG settings
+#
+# NOTE: comfyui_data points at the `-local` volume because that is the one
+# holding the downloaded SDXL checkpoints. The older `digital-twin_comfyui_data`
+# has the ComfyUI source but no weights.
+# ─────────────────────────────────────────────────────────────────────────────
 volumes:
   postgres_data:
+    name: digital-twin_postgres_data
   redis_data:
+    name: digital-twin_redis_data
   ollama_data:
+    name: digital-twin_ollama_data
   comfyui_data:
+    name: digital-twin-local_comfyui_data
   searxng_data:
+    name: digital-twin_searxng_data

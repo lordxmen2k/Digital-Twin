@@ -39,6 +39,7 @@ docker/check_*.jpg
 docker/check_*.png
 docker/rdj_check.*
 docker/test_rose_*.png
+docker/verify_*.png
 docker/test_comfyui.json
 .env.local
 .env.*.local

@@ -290,13 +290,19 @@ class TwinService:
                 twin_stmt_local = select(Twin).where(Twin.user_id == user.id)
                 twin_local = (await db.execute(twin_stmt_local)).scalar_one_or_none()
                 if twin_local and self.tts:
-                    from app.services.tts import resolve_voice_for_provider
+                    from app.services.tts import (
+                        resolve_fallback_voice_for_provider,
+                        resolve_voice_for_provider,
+                    )
                     active_voice_id, _ = resolve_voice_for_provider(
                         twin_local, self.tts.provider
                     )
                     audio = await self.tts.synthesize(
                         text=twin_text,
                         voice_id=active_voice_id,
+                        fallback_voice_id=resolve_fallback_voice_for_provider(
+                            twin_local, self.tts.provider
+                        ),
                     )
             except Exception as e:
                 logger.warning("raw_mode_tts_failed", error=str(e))
@@ -737,12 +743,18 @@ class TwinService:
         # Synthesize to audio. Voice ID depends on the active TTS provider
         # — each provider has its own voice catalog. resolve_voice_for_provider
         # picks the right one for the current TTS_PROVIDER setting.
-        from app.services.tts import resolve_voice_for_provider
+        from app.services.tts import (
+            resolve_fallback_voice_for_provider,
+            resolve_voice_for_provider,
+        )
 
         active_voice_id, _ = resolve_voice_for_provider(twin, self.tts.provider)
         audio = await self.tts.synthesize(
             text=twin_text,
             voice_id=active_voice_id,
+            fallback_voice_id=resolve_fallback_voice_for_provider(
+                twin, self.tts.provider
+            ),
         )
 
         # Persist the turn

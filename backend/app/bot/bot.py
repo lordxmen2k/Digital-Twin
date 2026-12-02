@@ -914,17 +914,8 @@ class TelegramBot:
             user.twin.persona_prompt = preset["persona_prompt"]
         user.twin.persona_summary = preset["summary"]
         if preset["voice_hint"]:
-            from app.services.tts import get_tts
-            tts = get_tts()
-            provider = tts.provider
-            if provider == "minimax":
-                user.twin.minimax_voice_id = preset["voice_hint"]
-                user.twin.minimax_voice_name = preset["voice_hint"]
-            elif provider == "piper":
-                user.twin.piper_voice_id = preset["voice_hint"]
-                user.twin.piper_voice_name = preset["voice_hint"]
-            user.twin.current_voice_id = preset["voice_hint"]
-            user.twin.current_voice_name = preset["voice_hint"]
+            from app.services.tts import apply_voice_to_twin
+            apply_voice_to_twin(user.twin, preset["voice_hint"], preset["voice_hint"])
         await db.commit()
 
     async def _on_persona_callback(self, update, context) -> None:
@@ -969,25 +960,11 @@ class TelegramBot:
                 if not user:
                     return
                 twin = (await db.execute(select(Twin).where(Twin.user_id == user.id))).scalar_one()
-                # Write to the per-provider column based on the active TTS
-                # provider. This way switching providers keeps each voice saved.
-                from app.services.tts import get_tts
-                provider = get_tts().provider
-                if provider == "piper":
-                    twin.piper_voice_id = voice_id
-                    twin.piper_voice_name = voice_name
-                elif provider == "minimax":
-                    twin.minimax_voice_id = voice_id
-                    twin.minimax_voice_name = voice_name
-                else:
-                    # auto: write to both so either path uses this voice
-                    twin.piper_voice_id = voice_id
-                    twin.piper_voice_name = voice_name
-                    twin.minimax_voice_id = voice_id
-                    twin.minimax_voice_name = voice_name
-                # Also update legacy column for backward compat
-                twin.current_voice_id = voice_id
-                twin.current_voice_name = voice_name
+                # File the voice under the provider that owns it. A MiniMax
+                # id in the Piper column would make Piper raise
+                # "Unknown Piper voice" when it is the one that runs.
+                from app.services.tts import apply_voice_to_twin
+                apply_voice_to_twin(twin, voice_id, voice_name)
                 await db.commit()
             # Generate a sample so the user can hear it
             try:

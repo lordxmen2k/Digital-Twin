@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     minimax_group_id: str = ""  # Project Group ID
     minimax_t2a_url: str = "https://api.minimax.io/v1/t2a_v2"  # Use api.minimaxi.chat for mainland China
     minimax_tts_model: str = "speech-2.6-turbo"  # Good balance of quality and latency
-    minimax_tts_default_voice: str = "English_Trustworth_Man"
+    minimax_tts_default_voice: str = "English_Upbeat_Woman"
     minimax_f0_target_hz_male: float = 130.0
     minimax_f0_target_hz_female: float = 200.0
     minimax_f0_tolerance_hz: float = 15.0
@@ -124,7 +124,7 @@ class Settings(BaseSettings):
 
     # Piper TTS config (only used when tts_provider is "piper" or "auto" fallback)
     piper_model_dir: Path = Path("./.cache/piper")
-    piper_default_voice: str = "en_US-ryan-high"  # male, expressive, high quality
+    piper_default_voice: str = "en_US-amy-medium"  # female, warm, medium quality
     piper_length_scale: float = 1.0  # >1 slower, <1 faster
     piper_noise_scale: float = 0.667  # expressiveness
     piper_noise_w_scale: float = 0.8  # phoneme break variability
