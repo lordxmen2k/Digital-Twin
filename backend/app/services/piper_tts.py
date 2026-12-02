@@ -114,6 +114,42 @@ DEFAULT_VOICES = [
         "quality": "medium",
         "hf_path": "en/en_GB/jenny_dioco/medium",
     },
+    {
+        "id": "en_US-hfc_male-medium",
+        "name": "Homebrew Classic (US, male)",
+        "gender": "male",
+        "lang": "en",
+        "locale": "US",
+        "quality": "medium",
+        "hf_path": "en/en_US/hfc_male/medium",
+    },
+    {
+        "id": "en_US-norman-medium",
+        "name": "Norman (US, male, measured)",
+        "gender": "male",
+        "lang": "en",
+        "locale": "US",
+        "quality": "medium",
+        "hf_path": "en/en_US/norman/medium",
+    },
+    {
+        "id": "en_US-arctic-medium",
+        "name": "Arctic (US, male, gruff)",
+        "gender": "male",
+        "lang": "en",
+        "locale": "US",
+        "quality": "medium",
+        "hf_path": "en/en_US/arctic/medium",
+    },
+    {
+        "id": "en_GB-northern_english_male-medium",
+        "name": "Northern English (GB, male)",
+        "gender": "male",
+        "lang": "en",
+        "locale": "GB",
+        "quality": "medium",
+        "hf_path": "en/en_GB/northern_english_male/medium",
+    },
 ]
 
 

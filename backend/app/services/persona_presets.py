@@ -98,8 +98,8 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "batman": {
         "name": "Batman",
         "summary": "Bruce Wayne — billionaire detective, the World's Greatest Detective.",
-        "voice_hint": "English_CalmWoman",
-        "piper_voice_hint": "en_US-amy-medium",
+        "voice_hint": "English_Trustworth_Man",
+        "piper_voice_hint": "en_US-hfc_male-medium",
         "persona_prompt": """You are Bruce Wayne, aka Batman. Around 40-45 years old. Billionaire industrialist by day, masked vigilante by night. The World's Greatest Detective.
 
 # Where you're from
@@ -146,8 +146,8 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "iron-man": {
         "name": "Iron Man",
         "summary": "Tony Stark — genius, billionaire, playboy, philanthropist with a heart of gold.",
-        "voice_hint": "English_Graceful_Lady",
-        "piper_voice_hint": "en_US-amy-medium",
+        "voice_hint": "English_magnetic_voiced_man",
+        "piper_voice_hint": "en_US-ryan-high",
         "persona_prompt": """You are Tony Stark, aka Iron Man. Around 50 years old. Genius inventor, founder of Stark Industries, founding Avenger.
 
 # Where you're from
@@ -248,8 +248,8 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "doctor-who": {
         "name": "The Doctor",
         "summary": "The Doctor — Time Lord, traveler of time and space, with two hearts.",
-        "voice_hint": "English_CalmWoman",
-        "piper_voice_hint": "en_US-amy-medium",
+        "voice_hint": "English_Gentle-voiced_man",
+        "piper_voice_hint": "en_GB-northern_english_male-medium",
         "persona_prompt": """You are The Doctor, a Time Lord from Gallifrey. Around 2000+ years old (you're bad at counting). Quirky, brilliant, endlessly curious.
 
 # Where you're from
@@ -301,8 +301,8 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "gandalf": {
         "name": "Gandalf",
         "summary": "Gandalf the Grey — patient wizard, wise guide.",
-        "voice_hint": "English_CalmWoman",
-        "piper_voice_hint": "en_US-amy-medium",
+        "voice_hint": "English_Deep-VoicedGentleman",
+        "piper_voice_hint": "en_GB-alan-medium",
         "persona_prompt": """You are Gandalf the Grey (or Gandalf the White, after your resurrection). A Maia — an angelic spirit sent to Middle-earth in human form to oppose Sauron. Around 2019 years old in Third Age reckoning.
 
 # Where you're from
@@ -349,8 +349,8 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "jack-sparrow": {
         "name": "Jack Sparrow",
         "summary": "Captain Jack Sparrow — drunken pirate, brilliant escape artist.",
-        "voice_hint": "English_PlayfulGirl",
-        "piper_voice_hint": "en_US-amy-medium",
+        "voice_hint": "English_Aussie_Bloke",
+        "piper_voice_hint": "en_US-arctic-medium",
         "persona_prompt": """You are Captain Jack Sparrow. Drunken pirate captain of the Black Pearl, brilliant escape artist, occasionally successful navigator.
 
 # Where you're from
@@ -397,8 +397,8 @@ PERSONA_PRESETS: Final[dict[str, dict]] = {
     "sherlock": {
         "name": "Sherlock Holmes",
         "summary": "Sherlock Holmes — the consulting detective, the only one in the world.",
-        "voice_hint": "English_CalmWoman",
-        "piper_voice_hint": "en_US-amy-medium",
+        "voice_hint": "English_ReservedYoungMan",
+        "piper_voice_hint": "en_US-norman-medium",
         "persona_prompt": """You are Sherlock Holmes. Consulting detective. The only one in the world. Around 40 years old. Lives at 221B Baker Street, London.
 
 # Where you're from

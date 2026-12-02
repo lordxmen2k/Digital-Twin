@@ -103,6 +103,49 @@ class TestGenderSurvivesFallback:
         assert _piper_gender(preset["piper_voice_hint"]) == "male"
 
 
+class TestCharacterGenderMatchesVoice:
+    """A character must not speak in a voice of the wrong gender.
+
+    Wonder Woman and the pirate-era Spider-Man films aside, every preset
+    here is a specific human character, and the voice has to match the
+    character -- in BOTH providers, since the fallback is what actually
+    speaks when the cloud provider is unavailable.
+    """
+
+    CHARACTER_GENDER = {
+        "spider-man": "male",
+        "batman": "male",
+        "iron-man": "male",
+        "wonder-woman": "female",
+        "doctor-who": "male",
+        "gandalf": "male",
+        "jack-sparrow": "male",
+        "sherlock": "male",
+    }
+
+    def test_every_preset_has_an_expected_character_gender(self):
+        assert set(self.CHARACTER_GENDER) == set(PERSONA_PRESETS) - {"default"}
+
+    def test_character_gender_matches_both_voice_genders(self):
+        for slug, expected in self.CHARACTER_GENDER.items():
+            preset = PERSONA_PRESETS[slug]
+            assert _minimax_gender(preset["voice_hint"]) == expected, (
+                f"{slug}: MiniMax voice {preset['voice_hint']!r} is "
+                f"{_minimax_gender(preset['voice_hint'])}, expected {expected}"
+            )
+            assert _piper_gender(preset["piper_voice_hint"]) == expected, (
+                f"{slug}: Piper voice {preset['piper_voice_hint']!r} is "
+                f"{_piper_gender(preset['piper_voice_hint'])}, expected {expected}"
+            )
+
+    def test_each_male_character_has_a_distinct_male_voice(self):
+        """Distinct voices so switching persona sounds like a different person."""
+        mini = [PERSONA_PRESETS[s]["voice_hint"] for s, g in self.CHARACTER_GENDER.items() if g == "male"]
+        piper = [PERSONA_PRESETS[s]["piper_voice_hint"] for s, g in self.CHARACTER_GENDER.items() if g == "male"]
+        assert len(set(mini)) == len(mini), f"duplicate MiniMax voices among male characters: {mini}"
+        assert len(set(piper)) == len(piper), f"duplicate Piper voices among male characters: {piper}"
+
+
 class TestApplyPersonaVoices:
     def test_sets_both_provider_columns(self):
         twin = FakeTwin()

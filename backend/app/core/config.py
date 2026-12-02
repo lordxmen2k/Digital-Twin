@@ -138,6 +138,7 @@ class Settings(BaseSettings):
             {"id": "English_Gentle-voiced_man", "name": "Gentle-voiced Man", "gender": "male", "f0": 140},
             {"id": "English_ReservedYoungMan", "name": "Reserved Young Man", "gender": "male", "f0": 145},
             {"id": "English_Jovialman", "name": "Jovial Man", "gender": "male", "f0": 135},
+            {"id": "English_Aussie_Bloke", "name": "Aussie Bloke", "gender": "male", "f0": 125},
             {"id": "English_CalmWoman", "name": "Calm Woman", "gender": "female", "f0": 195},
             {"id": "English_captivating_female1", "name": "Captivating Female", "gender": "female", "f0": 195},
             {"id": "English_Upbeat_Woman", "name": "Upbeat Woman", "gender": "female", "f0": 210},
