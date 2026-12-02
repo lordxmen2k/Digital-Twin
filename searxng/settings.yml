@@ -1,0 +1,33 @@
+use_default_settings: true
+
+server:
+  # The upstream image serves on GRANIAN_PORT (8080 by default, but the
+  # image still EXPOSEs 8888). docker-compose.yml pins GRANIAN_PORT=8888
+  # so the container's internal port matches the published 8888:8888
+  # mapping and the backend's http://searxng:8888.
+  bind_address: "0.0.0.0"
+  secret_key: "9d52c55953518b1e43f83fa5b4b9daf8d6fcae6bbd139d8fe8eb5dd2ff4fe489"
+  limiter: false
+  image_proxy: false
+
+search:
+  default_lang: "en"
+  safe_search: 1
+  autocomplete: ""
+  formats:
+    # The backend's search client requests format=json. SearXNG only
+    # serves html by default and answers 403 to any other format that is
+    # not listed here.
+    - json
+    - csv
+    - html
+
+engines:
+  - name: duckduckgo
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: wikipedia
+    disabled: false

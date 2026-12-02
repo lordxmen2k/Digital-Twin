@@ -87,10 +87,13 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
-    # Health: just verify the Ollama HTTP server is up. /api/tags can be slow
-    # on first boot while models load — we don't care, we just need the socket.
+    # Health: the ollama image has NO curl/wget/python — only the `ollama`
+    # binary. The old `curl -fsS .../api/version` check could therefore
+    # never pass, and left the container permanently "unhealthy" even while
+    # the server was serving requests. `ollama list` talks to the same
+    # server through the same binary that is already there.
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:11434/api/version || exit 1"]
+      test: ["CMD-SHELL", "ollama list > /dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 20
@@ -118,10 +121,20 @@ services:
     image: searxng/searxng:latest
     container_name: twin-searxng
     restart: unless-stopped
+    environment:
+      # The upstream image now serves on GRANIAN_PORT=8080 by default, but
+      # the image still EXPOSEs 8888 and the backend talks to
+      # http://searxng:8888. Without this the port mapping pointed at a
+      # port nothing was listening on and web search was dead.
+      GRANIAN_PORT: "8888"
     ports:
       - "8888:8888"
     volumes:
       - searxng_data:/etc/searxng
+      # The settings file is bind-mounted (and version-controlled) because
+      # the named volume carried an older copy that only served the `html`
+      # format — SearXNG answered 403 to the backend's format=json requests.
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
   # ── Backend ───────────────────────────────────────────────────────────────
   # Builds from ./Dockerfile.backend in the repo root. Mounts the source
