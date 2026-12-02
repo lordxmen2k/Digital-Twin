@@ -156,6 +156,23 @@ class Settings(BaseSettings):
     persona_questionnaire_rounds: int = 5
     memory_retrieval_top_k: int = 5
     memory_relevance_threshold: float = 0.7  # cosine similarity
+    # Cosine similarity above which two memories are the SAME fact.
+    # At or above this, the new observation refreshes the existing row.
+    memory_duplicate_threshold: float = 0.92
+    # Cosine similarity above which two memories are the same TOPIC. In
+    # between (duplicate_threshold and this), the new observation SUPERSEDES
+    # the old one: the old fact's validity window is closed instead of
+    # leaving two live facts competing in every retrieval.
+    #
+    # Measured on the seeded corpus: at a 0.92-only threshold, 14 of 27
+    # memories were within 0.80 of another and one cluster held 7
+    # re-statements of the same preference.
+    #
+    # 0.85, not 0.80: at 0.80 the pair ("User likes funny images",
+    # "User likes pictures of MJ") merges — and those are DIFFERENT facts.
+    # At 0.85 every true duplicate cluster still merges (lowest true pair:
+    # 0.854) while that false pair (0.804) stays separate.
+    memory_supersede_threshold: float = 0.85
     audio_storage_ttl_seconds: int = 300  # Audio deleted 5 min after transcription
     conversation_history_max_turns: int = 50  # Last N turns kept in context window
 

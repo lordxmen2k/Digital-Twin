@@ -5,6 +5,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from tests.sandbox import Sandbox
+
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -14,22 +16,30 @@ def _load(name: str, path: Path):
     return mod
 
 
-# Stub minimal deps
-def _install_stubs():
-    import types
-    for n in [
-        "app", "app.core", "app.db", "app.db.models", "app.db.session",
-        "app.services", "app.services.image_gen", "app.services.look",
-        "app.services.voice_out", "app.services.llm",
-        "app.services.exporter",
-        "sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio",
-    ]:
-        sys.modules.setdefault(n, types.ModuleType(n))
-    sys.modules["sqlalchemy.ext.asyncio"].AsyncSession = type("AsyncSession", (), {})
-    sys.modules["sqlalchemy"].select = lambda *a, **k: None
+# Stub minimal deps.
+#
+# Everything installed here is scoped to the module loads below and undone
+# afterwards (see tests/sandbox.py). The previous version left the stubs
+# in sys.modules for the rest of the pytest run, which broke every test
+# collected after this one.
+_sandbox = Sandbox()
+_sandbox.ensure([
+    "app", "app.core", "app.db", "app.db.models", "app.db.session",
+    "app.services", "app.services.image_gen", "app.services.look",
+    "app.services.voice_out", "app.services.llm",
+    "app.services.exporter",
+])
+import sqlalchemy.ext.asyncio as _sqla_async
 
+_sandbox.patch(
+    "sqlalchemy",
+    select=lambda *a, **k: None,
+)
+_sandbox.patch(
+    "sqlalchemy.ext.asyncio",
+    AsyncSession=type("AsyncSession", (), {}),
+)
 
-_install_stubs()
 backend_dir = Path(__file__).resolve().parent.parent
 
 
@@ -62,7 +72,7 @@ exp_mod.render_pdf = lambda *a, **k: b""
 class _ExportData:
     pass
 exp_mod.ExportData = _ExportData
-sys.modules["app.services.exporter"] = exp_mod
+_sandbox.install("app.services.exporter", exp_mod)
 
 # Stub app.services.llm
 llm_mod = types.ModuleType("app.services.llm")
@@ -71,7 +81,7 @@ class _OllamaClient:
     async def __aexit__(self, *a): pass
     async def close(self): pass
 llm_mod.OllamaClient = _OllamaClient
-sys.modules["app.services.llm"] = llm_mod
+_sandbox.install("app.services.llm", llm_mod)
 
 # Stub app.services.memory
 mem_mod = types.ModuleType("app.services.memory")
@@ -79,7 +89,7 @@ class _MemoryService:
     def __init__(self, llm): pass
     async def search(self, *a, **k): return []
 mem_mod.MemoryService = _MemoryService
-sys.modules["app.services.memory"] = mem_mod
+_sandbox.install("app.services.memory", mem_mod)
 
 # Stub app.services.twin
 twin_mod = types.ModuleType("app.services.twin")
@@ -91,14 +101,14 @@ class _TwinService:
             audio_path = None
         return _Reply()
 twin_mod.TwinService = _TwinService
-sys.modules["app.services.twin"] = twin_mod
+_sandbox.install("app.services.twin", twin_mod)
 
 # Stub app.services.look
 look_mod = types.ModuleType("app.services.look")
 class _LookService:
     pass
 look_mod.LookService = _LookService
-sys.modules["app.services.look"] = look_mod
+_sandbox.install("app.services.look", look_mod)
 
 # Stub app.services.image_gen
 img_mod = types.ModuleType("app.services.image_gen")
@@ -110,7 +120,7 @@ class _ImageGenService:
             url = None
         return _R()
 img_mod.ImageGenService = _ImageGenService
-sys.modules["app.services.image_gen"] = img_mod
+_sandbox.install("app.services.image_gen", img_mod)
 
 # Stub app.db.models
 db_models_mod = sys.modules.get("app.db.models")
@@ -119,7 +129,7 @@ if db_models_mod is None or not hasattr(db_models_mod, "User"):
     class _User:
         pass
     db_models_mod.User = _User
-    sys.modules["app.db.models"] = db_models_mod
+    _sandbox.install("app.db.models", db_models_mod)
 
 # Stub app.db.session
 db_mod = types.ModuleType("app.db.session")
@@ -127,7 +137,7 @@ class _AsyncSessionLocal:
     async def __aenter__(self): return None
     async def __aexit__(self, *a): pass
 db_mod.AsyncSessionLocal = _AsyncSessionLocal
-sys.modules["app.db.session"] = db_mod
+_sandbox.install("app.db.session", db_mod)
 
 mcp_tools_spec = importlib.util.spec_from_file_location(
     "app.services.mcp_tools",
@@ -136,6 +146,11 @@ mcp_tools_spec = importlib.util.spec_from_file_location(
 mcp_tools = importlib.util.module_from_spec(mcp_tools_spec)
 sys.modules["app.services.mcp_tools"] = mcp_tools
 mcp_tools_spec.loader.exec_module(mcp_tools)
+
+# The modules under test hold their own references to the stubs, so the
+# sandbox can be closed now. Everything the sandbox installed is undone,
+# leaving sys.modules exactly as it was before this module was imported.
+_sandbox.restore()
 
 # ---------------------------------------------------------------------------
 # Hard-guard tests for the 5 constraints

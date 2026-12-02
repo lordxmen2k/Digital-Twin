@@ -6,6 +6,8 @@ import sys
 import uuid
 from pathlib import Path
 
+from tests.sandbox import Sandbox
+
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -15,19 +17,21 @@ def _load(name: str, path: Path):
     return mod
 
 
-# Stub minimal deps
-def _install_stubs():
-    import types
-    for n in [
-        "app", "app.db", "app.db.models", "app.db.session",
-        "app.services",
-        "sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio",
-    ]:
-        sys.modules.setdefault(n, types.ModuleType(n))
-    sys.modules["sqlalchemy.ext.asyncio"].AsyncSession = type("AsyncSession", (), {})
+# Stub minimal deps.
+#
+# Scoped to the module load and undone afterwards (see tests/sandbox.py).
+# The previous version installed a bare `sqlalchemy` stub and replaced
+# `AsyncSession` process-wide, which broke every test collected after
+# this module.
+_sandbox = Sandbox()
+_sandbox.ensure([
+    "app", "app.db", "app.db.models", "app.db.session", "app.services",
+])
+_sandbox.patch(
+    "sqlalchemy.ext.asyncio",
+    AsyncSession=type("AsyncSession", (), {}),
+)
 
-
-_install_stubs()
 backend_dir = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location(
     "app.services.memory_attachments",
@@ -37,6 +41,9 @@ mod = importlib.util.module_from_spec(spec)
 sys.modules["app.services.memory_attachments"] = mod
 spec.loader.exec_module(mod)
 attachments = mod
+
+# The module holds its own references to the stubs; close the sandbox.
+_sandbox.restore()
 
 
 def test_cap_is_100mb():

@@ -11,6 +11,8 @@ import sys
 import uuid
 from pathlib import Path
 
+from tests.sandbox import Sandbox
+
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -20,35 +22,48 @@ def _load(name: str, path: Path):
     return mod
 
 
-# Stub minimal deps so journal.py imports cleanly in the sandbox
-def _install_stubs() -> None:
-    import types
-    for n in [
-        "app", "app.db", "app.db.models", "app.db.session",
-        "app.services",
-        "sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio",
-    ]:
-        sys.modules.setdefault(n, types.ModuleType(n))
-    sys.modules["sqlalchemy.ext.asyncio"].AsyncSession = type("AsyncSession", (), {})
-    sys.modules["sqlalchemy"].select = lambda *a, **k: None
-    # Stub the model classes that journal.py imports. The service only
-    # uses them as type hints (and a few attribute reads in tests), so
-    # plain class placeholders are enough.
-    models_mod = sys.modules["app.db.models"]
-    class _Stub:
-        pass
-    for name in ("JournalEntry", "Twin", "User"):
-        if not hasattr(models_mod, name):
-            setattr(models_mod, name, _Stub)
+# Stub minimal deps so journal.py imports cleanly in the sandbox.
+#
+# IMPORTANT: these stubs must NOT outlive the import below. `sqlalchemy.select`
+# and `sqlalchemy.ext.asyncio.AsyncSession` are process-wide names, and the
+# previous version of this file replaced them with stubs and left them
+# installed. Every test that ran AFTER this module then got
+# `select(...) -> None` and blew up — 155 failures across the suite, from
+# this one module-level side effect.
+_sandbox = Sandbox()
+_sandbox.ensure([
+    "app", "app.db", "app.db.models", "app.db.session", "app.services",
+])
+
+# Stub the model classes that journal.py imports. The service only
+# uses them as type hints (and a few attribute reads in tests), so
+# plain class placeholders are enough.
+_models_mod = sys.modules["app.db.models"]
 
 
-_install_stubs()
+class _Stub:
+    pass
+
+
+for _name in ("JournalEntry", "Twin", "User"):
+    if not hasattr(_models_mod, _name):
+        setattr(_models_mod, _name, _Stub)
+
+_sandbox.patch("sqlalchemy", select=lambda *a, **k: None)
+_sandbox.patch(
+    "sqlalchemy.ext.asyncio",
+    AsyncSession=type("AsyncSession", (), {}),
+)
+
 backend_dir = Path(__file__).resolve().parent.parent
 journal_path = backend_dir / "app" / "services" / "journal.py"
 spec = importlib.util.spec_from_file_location("app.services.journal", journal_path)
 journal = importlib.util.module_from_spec(spec)
 sys.modules["app.services.journal"] = journal
 spec.loader.exec_module(journal)
+
+# journal.py holds its own references to the stubs, so close the sandbox.
+_sandbox.restore()
 
 
 def test_valid_moods_has_exactly_5_levels():

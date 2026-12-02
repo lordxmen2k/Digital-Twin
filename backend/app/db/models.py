@@ -341,6 +341,26 @@ class Memory(Base):
     # The raw bytes — never used by the LLM orchestrator
     attachment_size_bytes: Mapped[int | None] = mapped_column(Integer)
 
+    # ── Bi-temporal validity (Mnemosyne port) ───────────────────────────
+    # A fact is INVALIDATED, never deleted. When a new observation
+    # supersedes an older one, the older row keeps its place in history
+    # but its validity window is closed, so recall stops returning it.
+    #
+    #   valid_from    — when this fact became true in the WORLD
+    #   valid_to      — when it stopped being true (NULL = still current)
+    #   superseded_by — the fact that replaced this one
+    #
+    # Without this, a user who says "my oven is 220" and later "my oven
+    # is 230" ends up with two live facts, and the retriever surfaces
+    # whichever one happens to win the cosine tie.
+    valid_from: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    superseded_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("memories.id", ondelete="SET NULL")
+    )
+
 
 class VoiceProfile(Base):
     """A saved voice configuration the user can switch between."""

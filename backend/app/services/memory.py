@@ -41,20 +41,24 @@ class MemoryService:
         """Add a new memory. Embeds the content and stores in pgvector."""
         embedding = await self.llm.embed(content)
 
-        # Check for near-duplicates before adding
-        existing = await self._find_similar(
-            db, user_id=user_id, embedding=embedding, threshold=0.92
+        # Decide what this observation means relative to what we already
+        # know. Cosine proposes candidates; the local LLM decides whether
+        # they really state the same fact.
+        old, similarity, same_fact = await self._merge_decision(
+            db, user_id=user_id, content=content, embedding=embedding
         )
-        if existing:
-            # Update the existing memory's access stats and content if confidence is higher
-            existing.access_count += 1
-            existing.last_accessed_at = datetime.now(timezone.utc)
-            if confidence > existing.confidence:
-                existing.content = content
-                existing.confidence = confidence
-            await db.commit()
-            logger.debug("memory_dedup", existing_id=str(existing.id), new=content[:50])
-            return existing
+
+        if same_fact and old is not None:
+            if similarity >= self.settings.memory_duplicate_threshold:
+                # Same fact, restated. Keep one row and refresh it.
+                old.access_count += 1
+                old.last_accessed_at = datetime.now(timezone.utc)
+                if confidence > old.confidence:
+                    old.content = content
+                    old.confidence = confidence
+                await db.commit()
+                logger.debug("memory_dedup", existing_id=str(old.id), new=content[:50])
+                return old
 
         memory = Memory(
             user_id=user_id,
@@ -66,6 +70,20 @@ class MemoryService:
             embedding=embedding,
         )
         db.add(memory)
+        await db.flush()  # need memory.id for the superseded_by FK
+
+        # Same fact, updated or re-worded: close the old fact's validity
+        # window instead of leaving two live facts competing in every
+        # retrieval.
+        if same_fact and old is not None:
+            await self._supersede(db, old, memory)
+            logger.info(
+                "memory_supersede_on_add",
+                old_id=str(old.id),
+                new_id=str(memory.id),
+                similarity=round(similarity, 3),
+            )
+
         await db.commit()
         await db.refresh(memory)
         logger.info(
@@ -103,14 +121,15 @@ class MemoryService:
 
         results = []
         for mem_data, embedding in zip(memories, embeddings):
-            # Check for duplicates
-            existing = await self._find_similar(
-                db, user_id=user_id, embedding=embedding, threshold=0.92
+            # Decide what this observation means relative to what we know.
+            old, similarity, same_fact = await self._merge_decision(
+                db, user_id=user_id, content=mem_data["content"], embedding=embedding
             )
-            if existing:
-                existing.access_count += 1
-                results.append(existing)
-                continue
+            if same_fact and old is not None:
+                if similarity >= self.settings.memory_duplicate_threshold:
+                    old.access_count += 1
+                    results.append(old)
+                    continue
 
             # Parse event_date if it's a string
             event_date = mem_data.get("event_date")
@@ -134,6 +153,18 @@ class MemoryService:
                 decay_rate=float(mem_data.get("decay_rate", 0.0)),
             )
             db.add(memory)
+            await db.flush()  # need memory.id for the superseded_by FK
+
+            # Same fact, updated: close the old fact's validity window.
+            if same_fact and old is not None:
+                await self._supersede(db, old, memory)
+                logger.info(
+                    "memory_supersede_on_add",
+                    old_id=str(old.id),
+                    new_id=str(memory.id),
+                    similarity=round(similarity, 3),
+                )
+
             results.append(memory)
         await db.commit()
         for m in results:
@@ -167,7 +198,13 @@ class MemoryService:
         # similarity = 1 - distance
         stmt = (
             select(Memory, Memory.embedding.cosine_distance(query_embedding).label("distance"))
-            .where(Memory.user_id == user_id, Memory.is_deleted == False)  # noqa: E712
+            .where(
+                Memory.user_id == user_id,
+                Memory.is_deleted == False,  # noqa: E712
+                # Superseded facts stay in the table (history) but are no
+                # longer current, so they must not be recalled.
+                Memory.valid_to.is_(None),
+            )
             .order_by("distance")
             .limit(fetch_k)
         )
@@ -236,19 +273,127 @@ class MemoryService:
         user_id: uuid.UUID,
         embedding: list[float],
         threshold: float = 0.92,
-    ) -> Memory | None:
-        """Find an existing memory that's very similar (for dedup)."""
+        active_only: bool = True,
+    ) -> tuple[Memory, float] | None:
+        """Find the most similar existing memory (for dedup/supersede).
+
+        Returns (memory, similarity) or None. `active_only` restricts the
+        search to facts whose validity window is still open — a superseded
+        fact must not be resurrected as a duplicate target.
+        """
         stmt = (
             select(Memory, Memory.embedding.cosine_distance(embedding).label("distance"))
             .where(Memory.user_id == user_id, Memory.is_deleted == False)  # noqa: E712
             .order_by("distance")
             .limit(1)
         )
+        if active_only:
+            stmt = stmt.where(Memory.valid_to.is_(None))
         result = await db.execute(stmt)
         row = result.first()
-        if row and (1.0 - row.distance) >= threshold:
-            return row[0]
+        if row:
+            similarity = 1.0 - row.distance
+            if similarity >= threshold:
+                return row[0], similarity
         return None
+
+    async def _merge_decision(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        content: str,
+        embedding: list[float],
+    ) -> tuple[Memory | None, float, bool]:
+        """Decide what to do with a new fact relative to the existing ones.
+
+        Returns (existing_memory_or_None, similarity, is_same_fact).
+
+        The first stage is cosine similarity, which PROPOSES candidates. The
+        second stage is the local LLM, which DECIDES whether a proposed pair
+        really states the same thing. A fixed cosine threshold cannot do
+        both jobs: at 0.80 distinct facts merge ("User likes funny images"
+        would be swallowed by "User likes pictures of MJ"), and at 0.85 the
+        true duplicates that sit at 0.814-0.837 are missed entirely.
+        """
+        from app.services.memory_dedupe import (
+            CANDIDATE_FLOOR,
+            MAX_CANDIDATES,
+            verify_same_fact,
+        )
+
+        floor = min(CANDIDATE_FLOOR, self.settings.memory_supersede_threshold)
+        stmt = (
+            select(Memory, Memory.embedding.cosine_distance(embedding).label("distance"))
+            .where(
+                Memory.user_id == user_id,
+                Memory.is_deleted == False,  # noqa: E712
+                Memory.valid_to.is_(None),
+            )
+            .order_by("distance")
+            .limit(MAX_CANDIDATES)
+        )
+        result = await db.execute(stmt)
+        candidates = [
+            (row[0], 1.0 - row.distance)
+            for row in result.all()
+            if (1.0 - row.distance) >= floor
+        ]
+        if not candidates:
+            return None, 0.0, False
+
+        verdicts = await verify_same_fact(
+            self.llm, [(content, old.content) for old, _ in candidates]
+        )
+
+        best_old: Memory | None = None
+        best_sim = 0.0
+        for (old, similarity), same in zip(candidates, verdicts):
+            if same and similarity > best_sim:
+                best_old, best_sim = old, similarity
+        return best_old, best_sim, best_old is not None
+
+    async def _supersede(
+        self,
+        db: AsyncSession,
+        old: Memory,
+        new: Memory,
+    ) -> None:
+        """Close the validity window of `old` and point it at `new`.
+
+        Mnemosyne semantics: a fact is invalidated, never deleted. The old
+        row stays in the table (and in exports) so the history of what the
+        twin believed is preserved, but recall stops returning it.
+        """
+        now = datetime.now(timezone.utc)
+        old.valid_to = now
+        old.superseded_by = new.id
+        old.updated_at = now
+        logger.info(
+            "memory_superseded",
+            old_id=str(old.id),
+            new_id=str(new.id),
+            old_content=old.content[:60],
+        )
+
+    async def supersede(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        memory_id: uuid.UUID,
+        replacement_id: uuid.UUID,
+    ) -> bool:
+        """Public API: mark one memory as superseded by another."""
+        old = await db.get(Memory, memory_id)
+        new = await db.get(Memory, replacement_id)
+        if old is None or new is None:
+            return False
+        if old.user_id != user_id or new.user_id != user_id:
+            return False
+        if old.valid_to is not None:
+            return False
+        await self._supersede(db, old, new)
+        await db.commit()
+        return True
 
     async def forget(
         self,
@@ -306,14 +451,22 @@ class MemoryService:
         db: AsyncSession,
         user_id: uuid.UUID,
         limit: int = 50,
+        include_superseded: bool = False,
     ) -> list[Memory]:
-        """List user's memories (for /memory command)."""
+        """List user's memories (for /memory command).
+
+        Superseded facts are hidden by default — the user thinks of it as
+        "one fact", not "seven versions of one fact". Pass
+        include_superseded=True to see the history.
+        """
         stmt = (
             select(Memory)
             .where(Memory.user_id == user_id, Memory.is_deleted == False)  # noqa: E712
             .order_by(Memory.created_at.desc())
             .limit(limit)
         )
+        if not include_superseded:
+            stmt = stmt.where(Memory.valid_to.is_(None))
         result = await db.execute(stmt)
         return list(result.scalars().all())
 
