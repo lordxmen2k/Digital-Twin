@@ -15,6 +15,7 @@ This is the core brain of the product. When the user sends a voice message:
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -27,7 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.models import Conversation, GeneratedImage, Turn, Twin, User
+from app.db.session import AsyncSessionLocal
 from app.services.image_gen import ImageGenService, GeneratedImage as GenImgResult
+from app.services.gpu_arbiter import get_gpu_arbiter
 from app.services.look import LookService, get_look_service
 from app.services.image_understand import ImageUnderstandService, ImageUnderstanding
 from app.services.llm import OllamaClient
@@ -174,6 +177,11 @@ class TwinService:
         # path is purely additive (returns None if no canonical set).
         self.look = look
         self.settings = get_settings()
+        # Strong references to the fire-and-forget background tasks.
+        # asyncio only holds a weak reference to a running task, so a
+        # task that is not referenced anywhere can be garbage collected
+        # mid-execution.
+        self._background_tasks: set[asyncio.Task] = set()
 
     async def get_or_create_conversation(
         self, db: AsyncSession, user: User
@@ -579,6 +587,13 @@ class TwinService:
             has_search=web_search_used,
             has_image=bool(image_description),
         )
+        # ── The GPU arbiter ──
+        # The role-play model and SDXL cannot both be resident on a 12 GB
+        # card (9.6 GiB vs 6.34 GiB). The arbiter releases SDXL if the
+        # model still needs the card. It is a no-op when the model is
+        # already resident, which is the common case.
+        await get_gpu_arbiter().acquire_llm()
+
         twin_text = await self.llm.chat(
             messages=messages,
             system=full_system,
@@ -596,6 +611,10 @@ class TwinService:
 
         # ── v1.1: If user asked for an image, generate it ──
         generated_image: GenImgResult | None = None
+        # True only when SDXL actually had the card. A reference photo
+        # (a Marvel character from the local library) never touches the
+        # GPU, so the role-play model is still resident after it.
+        sdxl_used = False
         if self.image_gen and self._wants_image(user_text):
             # If the user is asking for a named MCU character (e.g. "MJ",
             # "Aunt May", "Spider-Man"), serve a real actor photo from
@@ -714,11 +733,18 @@ class TwinService:
                     # landscape for "view"/"scene", square for everything else.
                     aspect = self._pick_aspect_ratio(user_text)
 
-                    generated_image = await self.image_gen.generate(
-                        prompt=image_prompt,
-                        aspect_ratio=aspect,
-                        reference_image_bytes=look_ref,
-                    )
+                    # SDXL needs ~6.34 GiB and the role-play model is
+                    # holding ~9.6 GiB, so the arbiter swaps them: the
+                    # model comes off the card, SDXL goes on, and the
+                    # model is warmed back up in the background once
+                    # SDXL is released.
+                    async with get_gpu_arbiter().image_slot():
+                        generated_image = await self.image_gen.generate(
+                            prompt=image_prompt,
+                            aspect_ratio=aspect,
+                            reference_image_bytes=look_ref,
+                        )
+                    sdxl_used = True
                     # Persist to DB
                     img_row = GeneratedImage(
                         user_id=user.id,
@@ -791,8 +817,29 @@ class TwinService:
         await db.commit()
         await db.refresh(turn)
 
-        # Async-extract memories (don't block the reply on this)
-        await self._extract_and_store_memories(db, user, turn, twin_text)
+        # ── Memory extraction ──
+        # After a photo request the card has just swapped SDXL out, and
+        # the role-play model has to be loaded back before anything can
+        # use it -- about 15 s. Holding the reply hostage to that is a
+        # poor trade, so in that case the extraction is deferred to a
+        # background task and the reply goes out immediately.
+        #
+        # Without a photo the model is already resident, the extraction
+        # costs about a second, and it stays inline so that the next
+        # turn sees the memory it just produced.
+        if sdxl_used:
+            task = asyncio.create_task(
+                self._extract_memories_in_background(
+                    user_id=user.id,
+                    turn_id=turn.id,
+                    user_text=turn.user_text,
+                    twin_text=twin_text,
+                )
+            )
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+        else:
+            await self._extract_and_store_memories(db, user, turn, twin_text)
 
         # Build memory reference list (for logging)
         memory_ids = [str(m.id) for m, _ in await self.memory.recall(db, user.id, effective_user_text)]
@@ -841,6 +888,56 @@ class TwinService:
                 )
         except Exception as e:
             logger.warning("memory_extraction_failed", error=str(e), turn_id=str(turn.id))
+
+    async def _extract_memories_in_background(
+        self,
+        user_id: uuid.UUID,
+        turn_id: uuid.UUID,
+        user_text: str,
+        twin_text: str,
+    ) -> None:
+        """Extract memories after the reply has already gone out.
+
+        Used after a photo request. The card has just swapped SDXL out
+        and the role-play model has to be loaded back before anything can
+        run on it -- about 15 s -- and the user should not wait for that.
+
+        It runs in the background, so it gets its own database session:
+        the request's session is closed when the reply is returned.
+        """
+        try:
+            # The arbiter's slot keeps this clear of an image request.
+            # The two cannot both have the card, and the arbiter is what
+            # hands it over.
+            async with get_gpu_arbiter().llm_slot():
+                async with AsyncSessionLocal() as db:
+                    memories = await self.persona.extract_memories_from_turn(
+                        db=db,
+                        user_id=user_id,
+                        user_text=user_text,
+                        twin_text=twin_text,
+                    )
+                    if not memories:
+                        return
+                    for m in memories:
+                        m["source_type"] = "conversation"
+                    await self.memory.add_batch(
+                        db=db,
+                        user_id=user_id,
+                        memories=memories,
+                        source_turn_id=turn_id,
+                    )
+                    logger.info(
+                        "memories_extracted",
+                        user_id=str(user_id),
+                        turn_id=str(turn_id),
+                        n=len(memories),
+                        deferred=True,
+                    )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                "memory_extraction_failed", error=str(e), turn_id=str(turn_id)
+            )
 
     async def _get_history(
         self, db: AsyncSession, conversation: Conversation, max_turns: int | None = None
@@ -982,6 +1079,9 @@ class TwinService:
                 ),
                 temperature=0.7,
                 max_tokens=250,
+                # Prompt engineering is not role-play -- keep it off the
+                # heavy model.
+                model=self.llm.utility_model,
             )
             prompt = detailed.strip().strip('"').strip("'") or user_request
         except Exception as e:

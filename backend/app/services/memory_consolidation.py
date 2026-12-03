@@ -130,6 +130,8 @@ Output the consolidation plan as JSON."""
                 system=CONSOLIDATION_SYSTEM_PROMPT,
                 temperature=0.2,  # Low — we want consistent, conservative output
                 max_tokens=2000,
+                # Bookkeeping, not role-play -- keep it off the heavy model.
+                model=self.llm.utility_model,
             )
         except Exception as e:
             logger.error("consolidation_llm_call_failed", error=str(e))

@@ -57,9 +57,28 @@ class Settings(BaseSettings):
 
     # Ollama (local LLM + embeddings)
     ollama_base_url: str = "http://localhost:11434"
-    ollama_llm_model: str = "qwen2.5:7b-instruct-q4_K_M"
+    # The role-play model. Rocinante-X-12B (Apache 2.0) is a Nemo-12B
+    # fine-tune built for role-play. It is a GGUF on the host, bind-mounted
+    # read-only into the Ollama container and imported once -- see
+    # backend/models/rocinnante.Modelfile.
+    ollama_llm_model: str = "rocinnante"
+    # The utility model: memory extraction, memory dedupe, memory
+    # consolidation, persona generation and image-prompt rewriting.
+    #
+    # It defaults to the SAME model as the chat path, and that is not
+    # laziness -- it is measured. The role-play model occupies ~9.6 GiB
+    # of VRAM and a 7B model needs 4.3 GiB, so they cannot share the
+    # 12 GB card: every call evicts the other. Measured cost of running
+    # them separately: an alternating turn takes 6.96s and then 14.87s,
+    # almost all of it model load overhead (scripts/probe_model_coexistence.py).
+    #
+    # Pointing this at a different model is still supported, but it
+    # reintroduces that swap. Do it only if you are willing to pay it.
+    ollama_utility_model: str = "rocinnante"
     ollama_embed_model: str = "bge-large"
-    ollama_timeout: int = 60
+    # Generous, because the first request to a cold role-play model pays
+    # the model load (several seconds) on top of the generation.
+    ollama_timeout: int = 180
 
     # Chat mode — "persona" (default, uses persona_prompt + memory +
     # search context) or "raw" (bypasses all of that, just current

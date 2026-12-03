@@ -1,0 +1,39 @@
+# The local role-play model.
+#
+# TheDrummer/Rocinante-X-12B-v1 (Apache 2.0) -- a Nemo-12B fine-tune built
+# for role-play, quantised to Q5_K_M by bartowski.
+#
+#   https://huggingface.co/bartowski/TheDrummer_Rocinante-X-12B-v1-GGUF
+#   file    TheDrummer_Rocinante-X-12B-v1-Q5_K_M.gguf
+#   size    8727634592 bytes (8.13 GiB)
+#   sha256  84a25f1d1c7eb00adf825702b57b8e0f57f32df0be6355e13fa7b03deebe98e2
+#
+# The GGUF is bind-mounted read-only from the host at /models, so the
+# 8 GB file is not duplicated inside the Docker volume. Download it with:
+#
+#   curl -L -o backend/.cache/llm/rocinnante/TheDrummer_Rocinante-X-12B-v1-Q5_K_M.gguf \
+#     https://huggingface.co/bartowski/TheDrummer_Rocinante-X-12B-v1-GGUF/resolve/main/TheDrummer_Rocinante-X-12B-v1-Q5_K_M.gguf
+#
+FROM /models/rocinnante/TheDrummer_Rocinante-X-12B-v1-Q5_K_M.gguf
+
+# Context length. The KV cache for this architecture is 160 KB/token at
+# f16 (40 layers x 8 KV heads x 128 head_dim x 2 bytes x (K+V)), so 8k
+# costs 1.25 GiB of VRAM. OLLAMA_KV_CACHE_TYPE=q8_0 halves that to
+# 0.63 GiB, which is what leaves room for the model's weights (7.88 GiB)
+# on a 12 GB card. Measured off the GGUF's own headers and confirmed
+# against ollama ps -- see docs/DESIGN_RP_MODEL.md.
+#
+# Note that the model still does NOT fit alongside SDXL (9.6 + 6.34 GiB
+# against 11.99 GiB of card). The GPU arbiter swaps them.
+#
+# Set here rather than per request on purpose: changing the context
+# makes Ollama reload the model, and a reload costs several seconds.
+PARAMETER num_ctx 8192
+
+# Sampling defaults. The chat path overrides these per request (see
+# services/twin.py), but they are set here so the model behaves sanely
+# when it is used directly.
+PARAMETER temperature 0.9
+PARAMETER top_p 0.95
+PARAMETER top_k 60
+PARAMETER repeat_penalty 1.08

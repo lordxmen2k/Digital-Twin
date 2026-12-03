@@ -8,6 +8,7 @@ import httpx
 import structlog
 
 from app.core.config import get_settings
+from app.services.chat_messages import sanitize_messages
 
 logger = structlog.get_logger(__name__)
 
@@ -20,6 +21,7 @@ class OllamaClient:
         self.base_url = base_url or s.ollama_base_url
         self.timeout = timeout or s.ollama_timeout
         self.llm_model = s.ollama_llm_model
+        self.utility_model = s.ollama_utility_model
         self.embed_model = s.ollama_embed_model
         self._client: httpx.AsyncClient | None = None
 
@@ -49,12 +51,15 @@ class OllamaClient:
             data = r.json()
             models = [m["name"] for m in data.get("models", [])]
             llm_loaded = any(self.llm_model in m for m in models)
+            utility_loaded = any(self.utility_model in m for m in models)
             embed_loaded = any(self.embed_model in m for m in models)
             if not llm_loaded:
                 logger.warning("llm_not_loaded", model=self.llm_model, available=models)
+            if not utility_loaded:
+                logger.warning("utility_model_not_loaded", model=self.utility_model, available=models)
             if not embed_loaded:
                 logger.warning("embed_not_loaded", model=self.embed_model, available=models)
-            return llm_loaded and embed_loaded
+            return llm_loaded and utility_loaded and embed_loaded
         except Exception as e:
             logger.error("ollama_health_failed", error=str(e))
             return False
@@ -69,10 +74,17 @@ class OllamaClient:
         top_p: float | None = None,
         top_k: int | None = None,
         repeat_penalty: float | None = None,
+        json_schema: dict[str, Any] | None = None,
     ) -> str:
         """
         Generate a chat completion. Messages format:
         [{"role": "user|assistant|system", "content": "..."}]
+
+        json_schema, when given, is passed to Ollama as the "format" field,
+        which constrains the sampler to emit JSON that matches the schema.
+        The result is then guaranteed to parse, which matters for the
+        structured tasks (memory extraction) that run on the local
+        role-play model.
         """
         client = await self._ensure_client()
         use_model = model or self.llm_model
@@ -81,6 +93,12 @@ class OllamaClient:
         # (Ollama's /api/chat accepts a system message, but be safe)
         if system and not any(m["role"] == "system" for m in messages):
             messages = [{"role": "system", "content": system}, *messages]
+
+        # Normalise the history before it reaches the server. The local
+        # role-play model's chat template is strict and raises (500) unless
+        # the roles alternate user/assistant after an optional leading
+        # system message -- see app/services/chat_messages.py.
+        messages = sanitize_messages(messages)
 
         payload: dict[str, Any] = {
             "model": use_model,
@@ -98,6 +116,8 @@ class OllamaClient:
             payload["options"]["top_k"] = top_k
         if repeat_penalty is not None:
             payload["options"]["repeat_penalty"] = repeat_penalty
+        if json_schema is not None:
+            payload["format"] = json_schema
 
         logger.debug(
             "llm_chat_request",

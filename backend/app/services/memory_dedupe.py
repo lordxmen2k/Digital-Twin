@@ -23,6 +23,24 @@ and the local LLM DECIDES whether each pair is really the same fact
 
 The LLM runs locally (Ollama), so this costs no API budget and keeps the
 "all models run locally" property.
+
+The prompt's wording matters more than it looks. Measured over the six
+hard pairs above plus two extra traps (a dog's name, tea vs coffee):
+
+  the earlier "an assistant would give the SAME guidance" wording  5/8
+  the current "same subject AND same attribute, and neither adds a
+  fact the other lacks" wording                              8/8
+
+The earlier wording let the model agree with the first candidate too
+easily, and it failed the very example the prompt itself lists as NOT
+duplicates ("User likes Michael Jackson" vs "User likes pictures of
+MJ"). A wrong verdict is destructive: it merges two distinct memories
+and the user silently loses one. The stricter wording makes the model
+say what the examples show it should.
+
+Both the 12B role-play model and the 7B utility model score 8/8 with
+the current wording, so this is a straight improvement rather than a
+trade-off.
 """
 from __future__ import annotations
 
@@ -43,23 +61,28 @@ CANDIDATE_FLOOR = 0.75
 # How many candidates to consider per memory.
 MAX_CANDIDATES = 5
 
-_VERDICT_PROMPT = """You are checking whether two notes about the same person are duplicates.
+_VERDICT_PROMPT = """You are checking whether two notes about the same person state the SAME fact.
 
 Note A: "{a}"
 Note B: "{b}"
 
-The notes are DUPLICATES if an assistant reading either one would give the user the SAME guidance.
-- Wording may differ completely.
-- One may be more detailed than the other — that is fine.
-- They must not be about two different subjects, and one must not add a fact the other lacks.
+Two notes are DUPLICATES only when BOTH of these are true:
+  1. They are about the same thing — the same subject AND the same attribute.
+  2. Neither note adds any information that the other one lacks.
+
+The test is: if note A were replaced by note B, would the user lose anything?
+  - Would they lose the fact that they like the PERSON rather than PICTURES of them? -> different
+  - Would they lose a subject (the person vs their oven vs their dog)? -> different
+  - Would they lose a qualifier (tea vs coffee, 220 vs 230)? -> different
+  - Only a difference in wording, length or phrasing -> duplicates
 
 Examples:
 - A: "User likes pizza" / B: "User enjoys pizza on fridays" -> duplicates
 - A: "User values romantic connection on dates" / B: "User prefers an intimate, sensual date night" -> duplicates
 - A: "User is quiet and avoids intense situations" / B: "User prefers to stay out of harm" -> duplicates
-- A: "User likes pictures of MJ" / B: "User likes funny images" -> NOT duplicates
-- A: "User's oven runs at 220" / B: "User's oven runs at 230" -> NOT duplicates
-- A: "User likes Michael Jackson" / B: "User likes pictures of MJ" -> NOT duplicates
+- A: "User likes pictures of MJ" / B: "User likes funny images" -> different
+- A: "User's oven runs at 220" / B: "User's oven runs at 230" -> different
+- A: "User likes Michael Jackson" / B: "User likes pictures of MJ" -> different
 
 Reply with exactly one word: duplicates or different.
 """
@@ -90,6 +113,12 @@ async def verify_same_fact(
                 messages=[{"role": "user", "content": _VERDICT_PROMPT.format(a=a, b=b)}],
                 temperature=0.0,
                 max_tokens=8,
+                # The utility model is OPTIONAL. The documented contract for
+                # this function is "an OllamaClient-like object with
+                # .chat(messages=..., temperature=..., max_tokens=...)",
+                # so a client that does not expose a utility model still
+                # works -- it just uses the default model.
+                model=getattr(llm, "utility_model", None),
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("memory_dedupe_verdict_failed", error=str(exc))

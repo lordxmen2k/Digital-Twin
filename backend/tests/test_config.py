@@ -8,7 +8,12 @@ def test_settings_load():
 
     s = Settings()
     assert s.app_name == "Digital Twin"
-    assert s.ollama_llm_model == "qwen2.5:7b-instruct-q4_K_M"
+    # The role-play model (Rocinante-X-12B). See docs/DESIGN_RP_MODEL.md.
+    assert s.ollama_llm_model == "rocinnante"
+    # The utility model defaults to the SAME model: the role-play model
+    # and a separate 7B cannot share a 12 GB card, and the swap costs
+    # 7-15 seconds per turn. Measured -- see docs/DESIGN_RP_MODEL.md.
+    assert s.ollama_utility_model == "rocinnante"
     assert s.ollama_embed_model == "bge-large"
     assert s.whisper_model == "large-v3"
 

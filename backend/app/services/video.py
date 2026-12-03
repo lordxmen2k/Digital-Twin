@@ -301,6 +301,9 @@ class VideoService:
                 prompt=prompt,
                 temperature=0.85,
                 max_tokens=200,
+                # Narration is a writing task, not role-play -- keep it off
+                # the heavy model.
+                model=self.llm.utility_model,
             )
             text = (text or "").strip()
             # Cap at NARRATION_MAX_CHARS

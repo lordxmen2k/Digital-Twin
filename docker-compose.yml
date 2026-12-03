@@ -83,10 +83,33 @@ services:
       # will spill to CPU/RAM automatically.
       NVIDIA_VISIBLE_DEVICES: all
       OLLAMA_NUM_GPU: 999  # offload as many layers as possible
+      # KV cache quantisation. The role-play model is a 12B: 40 layers x
+      # 8 KV heads x 128 head_dim x 2 bytes x (K+V) = 160 KB/token at f16,
+      # so an 8k context costs 1.25 GiB of KV cache on its own. q8_0
+      # halves that to 0.63 GiB, which is what leaves room for the model's
+      # weights (7.88 GiB) on a 12 GB card. Note that the model still does
+      # NOT fit alongside SDXL (9.6 + 6.34 > 11.99) -- see the GPU
+      # arbiter in app/services/gpu_arbiter.py.
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_FLASH_ATTENTION: "1"
+      # Keep the role-play model warm between turns so the chat path does
+      # not pay a model load on every message. The handoff to SDXL is
+      # handled explicitly (see app/services/gpu_arbiter.py).
+      OLLAMA_KEEP_ALIVE: 30m
+      # One request at a time (single user). Parallel slots would each
+      # need their own KV cache, which we do not have room for.
+      OLLAMA_NUM_PARALLEL: "1"
+      # The role-play model plus the embedding model.
+      OLLAMA_MAX_LOADED_MODELS: "2"
     ports:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+      # GGUF files are served from the host, so an 8 GB model is not
+      # duplicated inside the Docker volume.
+      - ./backend/.cache/llm:/models:ro
+      # Tracked model recipes (Modelfiles).
+      - ./backend/models:/modelrecipes:ro
     # Health: the ollama image has NO curl/wget/python — only the `ollama`
     # binary. The old `curl -fsS .../api/version` check could therefore
     # never pass, and left the container permanently "unhealthy" even while
@@ -103,6 +126,10 @@ services:
     # To skip auto-pull and manage models manually, comment these lines.
     # The pull runs in the BACKGROUND so the entrypoint doesn't block on it
     # (which would make the container look unhealthy while downloading).
+    #
+    # The role-play model (Rocinante-X-12B) is NOT pulled -- it is a GGUF on
+    # the host, bind-mounted read-only. `ollama create` imports it into the
+    # model store once; the guard makes that idempotent across restarts.
     entrypoint: ["/bin/sh", "-c"]
     command: >
       "ollama serve &
@@ -110,6 +137,10 @@ services:
          sleep 5
          ollama pull qwen2.5:7b-instruct-q4_K_M || echo 'qwen2.5 pull failed (continuing)'
          ollama pull bge-large || echo 'bge-large pull failed (continuing)'
+         if [ -f /models/rocinnante/TheDrummer_Rocinante-X-12B-v1-Q5_K_M.gguf ] && ! ollama list | grep -q '^rocinnante'; then
+           echo 'creating rocinnante role-play model (one-time import)...'
+           ollama create rocinnante -f /modelrecipes/rocinnante.Modelfile || echo 'rocinnante create failed (continuing)'
+         fi
        ) &
        wait"
 
@@ -172,13 +203,34 @@ services:
       DATABASE_URL_SYNC: postgresql+psycopg://twin:twin@postgres:5432/twin
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama:11434
-      # Ollama model to use for chat. Override in .env to switch models
-      # without rebuilding the image. Examples:
-      #   OLLAMA_MODEL=qwen2.5:7b-instruct-q4_K_M    (4.7GB VRAM, decent)
-      #   OLLAMA_MODEL=qwen2.5:3b-instruct-q4_K_M    (2GB VRAM, faster, more casual)
-      #   OLLAMA_MODEL=mistral-nemo:12b-instruct-q4_K_M (7GB VRAM, more personality)
-      #   OLLAMA_MODEL=dolphin-mistral:7b-q4_K_M     (3.8GB VRAM, very chatty)
-      OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-qwen2.5:7b-instruct-q4_K_M}
+      # The chat model. The default is the local role-play model:
+      # Rocinante-X-12B (Apache 2.0), a Nemo-12B fine-tune for role-play.
+      # It is a GGUF on the host, bind-mounted into the Ollama container
+      # and imported once -- see backend/models/rocinnante.Modelfile.
+      # Override in .env to switch models without rebuilding the image.
+      #   OLLAMA_LLM_MODEL=qwen2.5:7b-instruct-q4_K_M (4.7GB VRAM, faster, less expressive)
+      #   OLLAMA_LLM_MODEL=qwen2.5:3b-instruct-q4_K_M (2GB VRAM, faster, more casual)
+      #   OLLAMA_LLM_MODEL=mistral-nemo:12b-instruct-q4_K_M (7GB VRAM, more personality)
+      OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-rocinnante}
+      # The model used for memory extraction, dedupe, consolidation,
+      # persona generation and image-prompt rewriting.
+      #
+      # It defaults to the SAME model as the chat path, and that is
+      # measured rather than lazy: the role-play model holds ~9.6 GiB of
+      # VRAM and a 7B model needs 4.3 GiB, so they cannot share a 12 GB
+      # card -- every call evicts the other. Measured cost of running
+      # them separately: 6.96s and then 14.87s per alternating turn,
+      # nearly all model-load overhead.
+      OLLAMA_UTILITY_MODEL: ${OLLAMA_UTILITY_MODEL:-rocinnante}
+      # How the role-play model and SDXL share the GPU. They do not fit
+      # at the same time (9.6 GiB vs 6.34 GiB).
+      #   handoff - swap them: the model comes off the card for SDXL and
+      #             is warmed back up afterwards. Fast chat, and a
+      #             reload after each photo request.
+      #   keep    - leave the model loaded and let SDXL share what is
+      #             left. No reload, but the model offloads to system
+      #             RAM and every reply gets slower.
+      GPU_ARBITER_STRATEGY: ${GPU_ARBITER_STRATEGY:-handoff}
       # Chat mode. Options: persona (default) | raw
       # Variable substitution from .env, with 'persona' as the default.
       CHAT_MODE: ${CHAT_MODE:-persona}
