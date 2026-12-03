@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # reintroduces that swap. Do it only if you are willing to pay it.
     ollama_utility_model: str = "rocinnante"
     ollama_embed_model: str = "bge-large"
+    # Fallback context window, used only if Ollama cannot be asked for
+    # the model's real num_ctx. The live value is read from Ollama's own
+    # metadata (see OllamaClient.context_length), so this only has to be
+    # right when Ollama is unreachable.
+    ollama_context_tokens: int = 8192
     # Generous, because the first request to a cold role-play model pays
     # the model load (several seconds) on top of the generation.
     ollama_timeout: int = 180

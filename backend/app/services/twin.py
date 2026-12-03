@@ -29,11 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.db.models import Conversation, GeneratedImage, Turn, Twin, User
 from app.db.session import AsyncSessionLocal
-from app.services.image_gen import ImageGenService, GeneratedImage as GenImgResult
+from app.services.context_budget import trim_history_to_context
 from app.services.gpu_arbiter import get_gpu_arbiter
-from app.services.look import LookService, get_look_service
+from app.services.image_gen import ImageGenService, GeneratedImage as GenImgResult
 from app.services.image_understand import ImageUnderstandService, ImageUnderstanding
-from app.services.llm import OllamaClient
+from app.services.llm import ContextWindowExceeded, OllamaClient
+from app.services.look import LookService, get_look_service
 from app.services.memory import MemoryService
 from app.services.persona import PersonaService
 from app.services.search import SearchService
@@ -512,10 +513,39 @@ class TwinService:
         # Build message history (last N turns)
         history = await self._get_history(db, conversation)
 
+        # ── Fit the prompt to the model's context window ──
+        # The role-play model's template refuses a history it cannot
+        # render, and Ollama truncates an over-long prompt in a way that
+        # breaks the alternation the template insists on. The symptom is
+        # an HTTP 400 that reaches the user as "Something went wrong on
+        # my end". So the history is trimmed here, against the model's
+        # real num_ctx, before the prompt is ever built.
+        context_tokens = self.settings.ollama_context_tokens
+        try:
+            context_tokens = await self.llm.context_length()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("context_length_lookup_failed", error=str(e))
+
+        history_pairs = [(t.user_text or "", t.twin_text or "") for t in history]
+        kept = trim_history_to_context(
+            history_pairs,
+            system_text=full_system,
+            user_text=effective_user_text,
+            context_tokens=context_tokens,
+            reply_tokens=200,  # max_tokens for the reply
+        )
+        if len(kept) < len(history_pairs):
+            logger.info(
+                "history_trimmed_for_context",
+                kept=len(kept),
+                dropped=len(history_pairs) - len(kept),
+                context_tokens=context_tokens,
+            )
+
         messages = []
-        for turn in history:
-            messages.append({"role": "user", "content": turn.user_text})
-            messages.append({"role": "assistant", "content": turn.twin_text})
+        for turn_user, turn_twin in kept:
+            messages.append({"role": "user", "content": turn_user})
+            messages.append({"role": "assistant", "content": turn_twin})
         messages.append({"role": "user", "content": effective_user_text})
 
         # ── v4.1.0: Skill dispatcher ──
@@ -594,20 +624,40 @@ class TwinService:
         # already resident, which is the common case.
         await get_gpu_arbiter().acquire_llm()
 
-        twin_text = await self.llm.chat(
-            messages=messages,
-            system=full_system,
-            # Higher temperature + larger top_k/p + lower repeat_penalty makes
-            # Spider-Man feel more alive — more variety in openers and
-            # phrasing, less "Hi there! It's me, Spider-Man" canned
-            # repetition. We still cap max_tokens at 200 to keep voice
-            # messages concise.
-            temperature=1.1,
-            top_p=0.96,           # nucleus sampling — keeps responses on-topic
-            top_k=90,             # larger window → more variety per turn
-            repeat_penalty=1.05,  # softened from 1.15 — was killing variety
-            max_tokens=200,       # Voice messages should be concise
-        )
+        # The estimate above is deliberately conservative, but if it is
+        # still wrong the template refuses the prompt and the turn dies.
+        # Halving the history and trying again turns that into a shorter
+        # conversation rather than a failed turn.
+        chat_messages = messages
+        for attempt in range(3):
+            try:
+                twin_text = await self.llm.chat(
+                    messages=chat_messages,
+                    system=full_system,
+                    # Higher temperature + larger top_k/p + lower repeat_penalty makes
+                    # Spider-Man feel more alive — more variety in openers and
+                    # phrasing, less "Hi there! It's me, Spider-Man" canned
+                    # repetition. We still cap max_tokens at 200 to keep voice
+                    # messages concise.
+                    temperature=1.1,
+                    top_p=0.96,           # nucleus sampling — keeps responses on-topic
+                    top_k=90,             # larger window → more variety per turn
+                    repeat_penalty=1.05,  # softened from 1.15 — was killing variety
+                    max_tokens=200,       # Voice messages should be concise
+                )
+                break
+            except ContextWindowExceeded:
+                n_pairs = (len(chat_messages) - 1) // 2
+                if attempt == 2 or n_pairs < 4:
+                    raise
+                drop = max(1, n_pairs // 4)
+                chat_messages = chat_messages[2 * drop :]
+                logger.warning(
+                    "context_overflow_retry",
+                    attempt=attempt,
+                    dropped_pairs=drop,
+                    remaining_pairs=(len(chat_messages) - 1) // 2,
+                )
 
         # ── v1.1: If user asked for an image, generate it ──
         generated_image: GenImgResult | None = None

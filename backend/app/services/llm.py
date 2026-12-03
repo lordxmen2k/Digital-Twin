@@ -13,16 +13,40 @@ from app.services.chat_messages import sanitize_messages
 logger = structlog.get_logger(__name__)
 
 
+class ContextWindowExceeded(RuntimeError):
+    """The prompt was larger than the model's context window.
+
+    The role-play model's chat template refuses a history it cannot
+    render: when Ollama truncates an over-long prompt it drops an odd
+    number of leading messages, the list stops alternating
+    user/assistant, and the template raises. That surfaces as an opaque
+    HTTP 400 ("Unable to generate parser for this template"), so it is
+    translated here into something the caller can reason about.
+    """
+
+
+def _is_context_error(body: str) -> bool:
+    """True when an Ollama error body is the template refusing the prompt."""
+    lowered = body.lower()
+    return (
+        "unable to generate parser" in lowered
+        or "must alternate user/assistant" in lowered
+        or "context" in lowered and "exceed" in lowered
+    )
+
+
 class OllamaClient:
     """Async client for local Ollama server."""
 
     def __init__(self, base_url: str | None = None, timeout: int | None = None):
         s = get_settings()
+        self.settings = s
         self.base_url = base_url or s.ollama_base_url
         self.timeout = timeout or s.ollama_timeout
         self.llm_model = s.ollama_llm_model
         self.utility_model = s.ollama_utility_model
         self.embed_model = s.ollama_embed_model
+        self._context_tokens: dict[str, int] = {}
         self._client: httpx.AsyncClient | None = None
 
     async def __aenter__(self) -> "OllamaClient":
@@ -63,6 +87,38 @@ class OllamaClient:
         except Exception as e:
             logger.error("ollama_health_failed", error=str(e))
             return False
+
+    async def context_length(self, model: str | None = None) -> int:
+        """The model's context window, in tokens.
+
+        Read from Ollama's own metadata (``/api/show``) so it always
+        matches the model that is actually loaded -- the Modelfile sets
+        ``num_ctx``, and hard-coding it here would be a second place to
+        forget to update. Cached: the window does not change at runtime.
+        """
+        use_model = model or self.llm_model
+        cached = self._context_tokens.get(use_model)
+        if cached:
+            return cached
+
+        client = await self._ensure_client()
+        tokens = 0
+        try:
+            r = await client.post("/api/show", json={"model": use_model})
+            r.raise_for_status()
+            parameters = r.json().get("parameters") or ""
+            for line in parameters.splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == "num_ctx" and parts[1].isdigit():
+                    tokens = int(parts[1])
+                    break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("ollama_context_length_failed", model=use_model, error=str(exc))
+
+        if not tokens:
+            tokens = self.settings.ollama_context_tokens
+        self._context_tokens[use_model] = tokens
+        return tokens
 
     async def chat(
         self,
@@ -140,7 +196,18 @@ class OllamaClient:
             )
             return content.strip()
         except httpx.HTTPStatusError as e:
-            logger.error("llm_chat_http_error", status=e.response.status_code, body=e.response.text)
+            body = e.response.text if e.response is not None else ""
+            if e.response is not None and e.response.status_code == 400 and _is_context_error(body):
+                logger.error(
+                    "llm_chat_context_exceeded",
+                    model=use_model,
+                    n_messages=len(messages),
+                    body=body[:200],
+                )
+                raise ContextWindowExceeded(
+                    f"prompt exceeds the context window of {use_model}"
+                ) from e
+            logger.error("llm_chat_http_error", status=e.response.status_code, body=body)
             raise
         except Exception as e:
             logger.error("llm_chat_failed", error=str(e))

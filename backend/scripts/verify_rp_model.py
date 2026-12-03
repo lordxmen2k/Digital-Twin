@@ -16,6 +16,8 @@ Checks:
   5. memory extraction still returns parseable JSON
   6. the GPU arbiter hands the card between the model and SDXL
   7. the embedding model still works
+  8. a full-length conversation still fits the context window, and the
+     untrimmed one overflows (as it must)
 """
 from __future__ import annotations
 
@@ -32,7 +34,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.chat_messages import sanitize_messages  # noqa: E402
 from app.services.gpu_arbiter import get_gpu_arbiter  # noqa: E402
-from app.services.llm import OllamaClient  # noqa: E402
+from app.services.llm import (  # noqa: E402
+    ContextWindowExceeded,
+    OllamaClient,
+    _is_context_error,
+)
 from app.services.memory_dedupe import _VERDICT_PROMPT  # noqa: E402
 
 OLLAMA_URL = os.environ.get("OLLAMA_BASE_URL", "http://ollama:11434")
@@ -245,6 +251,104 @@ async def main() -> int:
                           json={"model": "bge-large", "input": ["memory probe"]})
         ok = r.status_code == 200 and len(r.json()["embeddings"][0]) == 1024
     report(ok, "bge-large embeddings still work")
+
+    # ── 8. a full-length conversation still fits ───────────────────────────
+    # A prompt larger than the model's context window makes Ollama
+    # truncate it in a way that breaks the chat template's role
+    # alternation, and the request comes back as an opaque HTTP 400
+    # ("Unable to generate parser for this template"). That reached the
+    # user as "Something went wrong on my end" on a voice message.
+    #
+    # This uses the REAL persona and the REAL history from the database.
+    # Synthetic filler text cannot prove it: repeated phrases tokenise at
+    # ~5.3 chars/token and quietly fit inside the window, so the check
+    # passes for the wrong reason.
+    from sqlalchemy import select
+
+    from app.core.config import get_settings
+    from app.db.models import Conversation, Turn, Twin
+    from app.db.session import AsyncSessionLocal
+    from app.services.context_budget import trim_history_to_context
+
+    context_tokens = await client.context_length()
+    limit = get_settings().conversation_history_max_turns
+    real_history: list[tuple[str, str]] = []
+    real_system = ""
+    async with AsyncSessionLocal() as db:
+        conv = (
+            await db.execute(
+                select(Conversation)
+                .where(Conversation.ended_at.is_(None))
+                .order_by(Conversation.started_at.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+        if conv is not None:
+            twin = (
+                await db.execute(
+                    select(Twin).where(Twin.user_id == conv.user_id).limit(1)
+                )
+            ).scalars().first()
+            stmt = (
+                select(Turn)
+                .where(Turn.conversation_id == conv.id)
+                .order_by(Turn.created_at.desc())
+                .limit(limit)
+            )
+            turns = list(reversed(list((await db.execute(stmt)).scalars().all())))
+            real_history = [(t.user_text or "", t.twin_text or "") for t in turns]
+            real_system = (twin.persona_prompt if twin else "") or ""
+
+    if not real_history:
+        report(False, "the real conversation is available for the context check",
+               "no conversation/turns in the database")
+    else:
+        print(f"       (persona {len(real_system)} chars, "
+              f"{len(real_history)} turns of real history)")
+
+        def build(pairs: list[tuple[str, str]]) -> list[dict]:
+            msgs: list[dict] = []
+            for u, a in pairs:
+                msgs.append({"role": "user", "content": u})
+                msgs.append({"role": "assistant", "content": a})
+            msgs.append({"role": "user", "content": "what's new?"})
+            return msgs
+
+        # The untrimmed prompt MUST overflow. If it does not, the check
+        # below is not proving anything.
+        overflowed = False
+        try:
+            await client.chat(messages=build(real_history), system=real_system,
+                              max_tokens=20)
+        except ContextWindowExceeded:
+            overflowed = True
+        except Exception as exc:  # noqa: BLE001
+            if _is_context_error(str(exc)):
+                overflowed = True
+            else:
+                report(False, "the untrimmed conversation overflows (as it should)",
+                       f"failed for an unrelated reason: {exc}")
+        if overflowed:
+            report(True, "the untrimmed conversation overflows (as it should)")
+
+        kept = trim_history_to_context(
+            real_history,
+            system_text=real_system,
+            user_text="what's new?",
+            context_tokens=context_tokens,
+            reply_tokens=200,
+        )
+        try:
+            long_reply = await client.chat(
+                messages=build(kept), system=real_system, max_tokens=20,
+            )
+            report(
+                bool(long_reply),
+                f"a full-length conversation still fits ({len(kept)} of "
+                f"{len(real_history)} turns kept)",
+            )
+        except Exception as exc:  # noqa: BLE001
+            report(False, "a full-length conversation still fits", str(exc))
 
     print()
     print("=" * 68)

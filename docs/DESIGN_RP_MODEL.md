@@ -223,7 +223,96 @@ All of the app's current call sites already conform, so the sanitiser is a
 no-op for them (there is a test asserting exactly that). It is insurance
 against the shapes nobody has traced yet.
 
-## 7. The GPU arbiter
+## 7. The context window — "Something went wrong on my end"
+
+The symptom was the user sending a voice message and getting *"Something went
+wrong on my end"* back. The log said:
+
+```
+llm_chat_http_error status=400
+Jinja Exception: After the optional system message, conversation roles must
+alternate user/assistant/...
+```
+
+The sanitiser above was present and correct. It was never the bug — the roles
+alternated perfectly. The prompt was simply **too long**, and the error message
+points at the symptom rather than the cause: Ollama truncates an over-long
+prompt, and if it drops an odd number of messages from the front the list
+starts on an *assistant* turn, and only then does the alternation check fail.
+
+Measured (`scripts/probe_chat_template3.py`):
+
+| prompt | tokens | result |
+|---|---|---|
+| history only, 50 turns, no system message | 7,831 | 200 ✓ |
+| persona (6,651 chars) + 50 turns | 9,504 | **400 ✗** |
+| persona + 40 turns | 7,973 | 200 ✓ |
+| `'x' × 2,000` + 50 turns | ~9,100 | **400 ✗** |
+| persona + 50 turns, `num_ctx 16384` | 9,504 | 200 ✓ |
+
+The window is `num_ctx 8192` (`backend/models/rocinnante.Modelfile`). The
+failing turn carried a 6,651-char persona prompt, a 961-char search context and
+50 turns of history — 43,205 characters, 9,504 tokens.
+
+Token density (`scripts/probe_token_estimate.py`):
+
+| text | chars | tokens | chars/token |
+|---|---|---|---|
+| persona prompt | 6,651 | 1,673 | 3.975 |
+| 50-turn history | 36,593 | 7,831 | 4.672 |
+
+plus ~6 tokens per message for the template's `[INST]` / `[/INST]` / eos
+markers.
+
+### The fix
+
+`app/services/context_budget.py` estimates the prompt and drops the oldest
+**whole** turns until it fits. Whole turns only, so the alternation the
+template insists on always survives.
+
+Three numbers make it safe:
+
+- **`CHARS_PER_TOKEN = 3.5`** — below the measured 3.975 for prose, so the
+  estimate over-counts. Over-counting costs a few turns of history;
+  under-counting costs the whole turn.
+- **`SAFETY_MARGIN_TOKENS = 512`** — room for the 200-token reply and the
+  template's markers.
+- **The window is discovered, not hard-coded.** `OllamaClient.context_length()`
+  reads `num_ctx` out of Ollama's own `/api/show`, so it always matches the
+  model that is actually loaded. `ollama_context_tokens` is only the fallback
+  for when Ollama cannot be reached.
+
+The HTTP 400 is also translated into a `ContextWindowExceeded` exception, and
+the chat path retries up to three times, dropping a quarter of the history each
+time. If the estimate is ever wrong, a turn degrades into a shorter
+conversation instead of dying.
+
+### Verified against the real conversation
+
+`scripts/probe_context_trim.py` replays the live persona prompt and the live
+history from the database — the exact turn that failed:
+
+```
+persona = 6651 chars | history = 50 turns / 36559 chars | window = 8192 tokens
+
+A) the UNTRIMMED prompt -- this is what the user hit:
+   persona + all history                        -> HTTP 400
+B) the TRIMMED prompt -- what the fix sends:
+      kept 23/50 turns, estimated prompt = 7306 tokens (limit 8192)
+   persona + trimmed history                    -> HTTP 200
+      prompt_tokens=5182 eval_tokens=8
+```
+
+The estimate (7,306) sits above the measured prompt (5,182) — over-counting,
+the safe direction, at the cost of roughly nine turns of history.
+
+**Synthetic filler cannot prove this.** Repeated phrases tokenise at ~5.3
+chars/token and quietly fit inside the window. The first version of the
+standing check used filler text and reported a false failure — the untrimmed
+prompt came in at 8,159 tokens and fit. The check now reads the real
+conversation out of the database, so it fails for the real reason.
+
+## 8. The GPU arbiter
 
 `app/services/gpu_arbiter.py` owns the swap.
 
@@ -281,15 +370,16 @@ Holding it only for those two lets a chat turn and an image generation run
 at once, both trying to put a model on a card that cannot hold two. (A test
 caught this.)
 
-## 8. What ships
+## 9. What ships
 
 | file | what |
 |---|---|
 | `backend/app/services/gpu_arbiter.py` | the swap between the model and SDXL |
 | `backend/app/services/chat_messages.py` | strict-template sanitiser |
+| `backend/app/services/context_budget.py` | the prompt estimate and the history trim (§7) |
 | `backend/models/rocinnante.Modelfile` | the model recipe (context, sampling) |
-| `backend/app/services/llm.py` | `utility_model`, sanitising on every chat call, JSON-schema mode |
-| `backend/app/core/config.py` | `ollama_llm_model`, `ollama_utility_model` |
+| `backend/app/services/llm.py` | `utility_model`, sanitising on every chat call, JSON-schema mode, `context_length()` |
+| `backend/app/core/config.py` | `ollama_llm_model`, `ollama_utility_model`, `ollama_context_tokens` |
 | `backend/app/services/memory_dedupe.py` | the stricter verdict prompt |
 | `backend/app/services/persona.py` | the four-key extraction prompt, and the derived fields |
 | `docker-compose.yml` | KV cache type, flash attention, keep-alive, the model import |
@@ -315,9 +405,12 @@ GPU_ARBITER_STRATEGY=handoff         # handoff | keep
 | `scripts/probe_utility_quality.py` | the utility tasks against the role-play model |
 | `scripts/probe_extraction_bakeoff.py` | the extraction prompt candidates, 14 cases × 5 reps (§5) |
 | `scripts/probe_extraction_shipped.py` | the same cases through the **shipped** service, not a copy |
-| `scripts/probe_comfyui_release.py` | how long ComfyUI actually takes to release SDXL (§7) |
+| `scripts/probe_comfyui_release.py` | how long ComfyUI actually takes to release SDXL (§8) |
+| `scripts/probe_chat_template3.py` | bisects the 400: is it the context window? (§7) |
+| `scripts/probe_token_estimate.py` | the token density of the real prompt and history (§7) |
+| `scripts/probe_context_trim.py` | replays the real failing turn, trimmed and untrimmed (§7) |
 
-## 9. Open items
+## 10. Open items
 
 - **MiniMax is still out of credit** (error 1008), so the cloud voice is
   silent and the local Kokoro voice is what actually speaks. That is
